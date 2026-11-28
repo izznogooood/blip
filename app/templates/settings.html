@@ -57,23 +57,18 @@
         <h2 class="text-sm font-semibold text-slate-200">Radarr defaults</h2>
         <button
           type="button"
-          hx-get="/settings/radarr-options"
+          hx-post="/settings/radarr-options"
           hx-target="#radarr-options"
           hx-swap="innerHTML"
           hx-include="[name='radarr_base_url'],[name='radarr_api_key']"
+          hx-params="radarr_base_url,radarr_api_key"
           class="rounded-md bg-slate-700 px-2.5 py-1 text-xs font-medium hover:bg-slate-600"
         >
           Reload from Radarr
         </button>
       </div>
 
-      <div
-        id="radarr-options"
-        hx-get="/settings/radarr-options"
-        hx-trigger="load"
-        hx-swap="innerHTML"
-        hx-include="[name='radarr_base_url'],[name='radarr_api_key']"
-      >
+      <div id="radarr-options">
         {% include "partials/settings_radarr_options.html" %}
       </div>
 

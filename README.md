@@ -11,6 +11,7 @@ Blip is a LAN-hosted movie discovery app for browsing movie lists and adding sel
 - **Title search** — find movies by name
 - **Radarr integration** — see each movie's Radarr status (Missing, Downloaded, etc.) and add movies with one click
 - **Add + Search** — add a movie to Radarr and immediately trigger a download search
+- **Per-movie quality profiles** — choose a Radarr quality profile when adding a movie and keep that choice if you need to retry
 - **Synopsis & trailers** — click a poster for details, watch trailers on YouTube
 - **Scheduled backlog search** — periodically re-search for released movies still missing in Radarr
 - **Settings page** — configure TMDB, Radarr, quality profiles, and root folders from the UI

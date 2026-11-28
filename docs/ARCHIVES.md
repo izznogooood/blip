@@ -142,3 +142,40 @@ Goal: Replace the broken `MissingMoviesSearch` command (which ignores `filterKey
 - **`tests/test_radarr_command.py`** — 7 tests covering client methods (search posts correct JSON, filter works, empty case) and service flow (filters by availability, skips unavailable, handles empty).
 - **`docs/DECISIONS.md`** — Added ADR-021: Radarr's command API ignores unknown fields; `MoviesSearch` with explicit IDs is the correct approach.
 
+## Milestone 13: Movie workflow fixes
+
+### M13.1 · Private Radarr options reload
+
+> Implement M13.1 only. Read AGENTS.md and this session. State the files you will touch, deliver the behavior below, and follow the shared session workflow.
+
+- **Start here** — app/templates/settings.html and app/web/settings_routes.py.
+- **Build** — Keep server-rendered dropdowns. Remove their load trigger. Change Reload to POST with Form parameters and hx-params restricted to the URL and key. Preserve blank-key fallback.
+- **Automated checks** — Extend test_settings_routes with a dummy key and assert verb, input scope and secret-free response.
+- **Try it** — Open Settings, reload options and inspect Network for a single POST with no key in its URL.
+- **Stop** — Report results and pending manual checks. Next session after acceptance: M13.2.
+
+#### M13.1 handoff
+
+- Focused tests passed with `.venv/bin/python -m pytest -q tests/test_settings_routes.py` (10 passed).
+- Full suite passed with `.venv/bin/python -m pytest -q` (166 passed).
+- `docker compose up -d --build` succeeded and `/health` returned OK on port 8080. HTTP smoke checks verified the reload POST and secret-free response with a dummy key.
+- Browser acceptance passed on 2026-11-28. The Radarr root-folder and quality-profile dropdowns rendered with options on page load, with zero requests to `/settings/radarr-options`.
+- One click on **Reload from Radarr** refreshed both dropdowns and sent exactly one `POST /settings/radarr-options` with no query string (HTTP 200). Verified using the browser’s resource inventory and Blip’s access log. The API key field was left blank.
+
+### M13.2 · Preserve quality on retry
+
+> Implement M13.2 only. Read AGENTS.md and this session. State the files you will touch, deliver the behavior below, and follow the shared session workflow.
+
+- **Start here** — app/web/routes.py and partials/_movie_actions.html.
+- **Build** — On add failure restore the profile list and submitted selection on card and modal. Carry the ID in a hidden field if profile lookup also fails.
+- **Automated checks** — Extend test_add_movie with transient failures and assert the second request sends the chosen nondefault ID.
+- **Try it** — Select a nondefault profile on a test instance, interrupt the connection, then restore it and retry from each entry point.
+- **Stop** — Report results and pending manual checks. Next session after acceptance: M14.1.
+
+#### M13.2 handoff
+
+- Focused tests passed with `.venv/bin/python -m pytest -q tests/test_add_movie.py` (13 passed).
+- Full suite passed with `.venv/bin/python -m pytest -q` (171 passed).
+- `docker compose up -d --build` succeeded, and `/health` returned OK on port 8080 after startup.
+- Browser acceptance passed on 2026-11-28 against a disposable HTTP fixture. Both card and modal showed the error during an outage and then sent the selected nondefault profile (ID 3) on retry.
+- Live Radarr verification remains pending. The browser check used synthetic titles and responses.

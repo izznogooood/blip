@@ -116,25 +116,23 @@ def settings_page(
         "row": row,
         "resolved": resolved,
         "minimum_availability_options": MINIMUM_AVAILABILITY_OPTIONS,
-        "options": options,
+        **options,
         "saved": saved,
         **_schedule_context(schedule_service),
     }
     return templates.TemplateResponse(request, "settings.html", context)
 
 
-@router.get("/settings/radarr-options", response_class=HTMLResponse)
+@router.post("/settings/radarr-options", response_class=HTMLResponse)
 def radarr_options(
     request: Request,
-    radarr_base_url: str = "",
-    radarr_api_key: str = "",
+    radarr_base_url: str = Form(""),
+    radarr_api_key: str = Form(""),
     service: SettingsService = Depends(get_settings_service),
 ) -> HTMLResponse:
     """HTMX endpoint: render the Radarr dropdowns for the given credentials.
 
-    The form sends the live credential inputs; when they are blank we fall back
-    to the resolved (DB → env) settings so the dropdowns also populate on first
-    page load.
+    Blank form inputs fall back to the resolved (DB → env) settings.
     """
     resolved = service.resolve()
     base_url = radarr_base_url.strip() or resolved.radarr_base_url

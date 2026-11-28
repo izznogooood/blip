@@ -19,11 +19,29 @@ Build in small vertical slices. One milestone per session. Keep the app runnable
 | 11. Responsive Top Navigation | ✅ Complete |
 | 12. Fix missing-movies search filter | ✅ Complete |
 
+### v2
+
+| Milestone | Status |
+|---|---|
+| [13. Movie workflow fixes](ARCHIVES.md#milestone-13-movie-workflow-fixes) | ✅ Complete |
+| [14. Optional Sonarr connection](milestones/M14.md) | ⬜ Not started |
+| [15. Downloads needing attention](milestones/M15.md) | ⬜ Not started |
+| [16. Series discovery and season controls](milestones/M16.md) | ⬜ Not started |
+| [17. Reviewed release replacement](milestones/M17.md) | ⬜ Not started |
+
 Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
 
 ## Active milestone
 
-(Milestone 12 complete — no active milestone.)
+Next session: **M14.1** in [Optional Sonarr connection](milestones/M14.md#m141--connect-and-test-sonarr).
+
+## Session workflow
+
+1. Read AGENTS.md, the active pointer and the assigned session. Name the files to touch. Deliver one working UI slice per session.
+2. Write focused pytest cases using synthetic upstream responses for failures and deletion. Update README Features when a capability ships. Record new architectural choices per AGENTS.md.
+3. Run the focused cases, then `.venv/bin/python -m pytest -q`. Baseline before M13 was 165 passing tests. Include the exact focused test command in the handoff so the owner can replay fixtures without a real failed torrent.
+4. Run `docker compose up -d --build` and check `/health` on the configured port (default 8080). Follow the session’s **Try it** instructions. Use disposable releases for live replacement tests.
+5. Report files, commands, results and assumptions. Record automated and manual results separately. Mark unperformed checks pending. Advance the next-session pointer. On milestone completion archive the detailed sessions, update the index link and status, and keep at most five one-line handoff bullets.
 
 ## Adding a milestone
 
