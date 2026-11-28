@@ -26,5 +26,10 @@ class Settings(BaseSettings):
     radarr_default_quality_profile_id: int | None = None
     radarr_default_minimum_availability: str = "released"
 
+    sonarr_base_url: str | None = None
+    sonarr_api_key: str | None = None
+    sonarr_default_root_folder: str | None = None
+    sonarr_default_quality_profile_id: int | None = None
+
 
 settings = Settings()

@@ -24,7 +24,7 @@ Build in small vertical slices. One milestone per session. Keep the app runnable
 | Milestone | Status |
 |---|---|
 | [13. Movie workflow fixes](ARCHIVES.md#milestone-13-movie-workflow-fixes) | ✅ Complete |
-| [14. Optional Sonarr connection](milestones/M14.md) | ⬜ Not started |
+| [14. Optional Sonarr connection](ARCHIVES.md#milestone-14-optional-sonarr-connection) | ✅ Complete |
 | [15. Downloads needing attention](milestones/M15.md) | ⬜ Not started |
 | [16. Series discovery and season controls](milestones/M16.md) | ⬜ Not started |
 | [17. Reviewed release replacement](milestones/M17.md) | ⬜ Not started |
@@ -33,7 +33,7 @@ Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
 
 ## Active milestone
 
-Next session: **M14.1** in [Optional Sonarr connection](milestones/M14.md#m141--connect-and-test-sonarr).
+Next session is **M15.1**, [Read Radarr import issues](milestones/M15.md#m151--read-radarr-import-issues).
 
 ## Session workflow
 

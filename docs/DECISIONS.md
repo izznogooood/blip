@@ -23,6 +23,7 @@ Index (grep to the ADR you need; don't read the whole file):
 - ADR-019 — Cross-tool agent instructions: single source via symlink
 - ADR-020 — Scheduled Radarr backlog search: in-app asyncio loop, random-phase runs
 - ADR-021 — Radarr missing-movies search: client-side filter with MoviesSearch
+- ADR-022 — Sonarr settings in an independent singleton table
 
 ## ADR-001: Backend-first architecture
 
@@ -267,3 +268,11 @@ Decisions:
   are skipped.
 - **Empty list → no command:** if no movies match, we don't send a
   ``MoviesSearch`` command at all.
+
+## ADR-022: Independent Sonarr settings
+
+Store optional Sonarr configuration in a typed singleton `sonarr_settings`
+table. `init_db()` creates the table on existing SQLite installs without a
+schema change to `app_settings`. Connection fields follow ADR-011's database
+precedence, environment fallback, and blank-key behavior. Save the connection
+and TV defaults together in one transaction, independently of movie settings.

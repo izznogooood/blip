@@ -15,6 +15,7 @@ Blip is a LAN-hosted movie discovery app for browsing movie lists and adding sel
 - **Synopsis & trailers** — click a poster for details, watch trailers on YouTube
 - **Scheduled backlog search** — periodically re-search for released movies still missing in Radarr
 - **Settings page** — configure TMDB, Radarr, quality profiles, and root folders from the UI
+- **Optional Sonarr settings** — test the connection, load TV folders and quality profiles, and save the connection and TV defaults together
 - **Responsive design** — works on desktop, tablet, and phone
 - **SQLite caching** — TMDB responses cached locally for fast loading
 - **Docker ready** — single `docker run` or `docker compose up` to get started
@@ -61,7 +62,7 @@ Blip can be configured in two ways:
 
 ### Environment Variables
 
-Create a `.env` file in the project root (or pass variables to `docker compose`):
+For environment-based configuration, create a `.env` file in the project root or pass variables to the container.
 
 ```env
 # Optional: change the app's port (default 8080)
@@ -76,6 +77,13 @@ RADARR_API_KEY=your_radarr_api_key
 RADARR_DEFAULT_ROOT_FOLDER=/mnt/movies
 RADARR_DEFAULT_QUALITY_PROFILE_ID=1
 RADARR_DEFAULT_MINIMUM_AVAILABILITY=released
+
+# Optional Sonarr connection
+SONARR_BASE_URL=http://sonarr:8989
+SONARR_API_KEY=your_sonarr_api_key
+# Optional fallbacks for the TV defaults selected in Settings
+# SONARR_DEFAULT_ROOT_FOLDER=/tv
+# SONARR_DEFAULT_QUALITY_PROFILE_ID=1
 ```
 
 ### Scheduled backlog search

@@ -94,11 +94,14 @@ def _schedule_context(schedule_service: SearchScheduleService) -> dict[str, obje
 def settings_page(
     request: Request,
     saved: bool = False,
+    sonarr_saved: bool = False,
     service: SettingsService = Depends(get_settings_service),
     schedule_service: SearchScheduleService = Depends(get_schedule_service),
 ) -> HTMLResponse:
     row = service.get_row()
     resolved = service.resolve()
+    sonarr_row = service.get_sonarr_row()
+    sonarr = service.resolve_sonarr()
     options = _radarr_options_context(
         resolved.radarr_base_url,
         resolved.radarr_api_key,
@@ -118,6 +121,16 @@ def settings_page(
         "minimum_availability_options": MINIMUM_AVAILABILITY_OPTIONS,
         **options,
         "saved": saved,
+        "sonarr_saved": sonarr_saved,
+        "sonarr_base_url": sonarr_row.base_url if sonarr_row else None,
+        "sonarr_effective_url": sonarr.base_url,
+        "sonarr_key_saved": bool(sonarr_row and sonarr_row.api_key),
+        "sonarr_key_configured": bool(sonarr.api_key),
+        "sonarr_options": {
+            **service.sonarr_options(),
+            "current_root_folder": sonarr_row.default_root_folder if sonarr_row else None,
+            "current_profile_id": sonarr_row.default_quality_profile_id if sonarr_row else None,
+        },
         **_schedule_context(schedule_service),
     }
     return templates.TemplateResponse(request, "settings.html", context)
@@ -178,6 +191,57 @@ def save_settings(
     schedule_service.set_schedule(radarr_search_schedule)
     # PRG: redirect so a refresh doesn't re-submit the form.
     return RedirectResponse("/settings?saved=true", status_code=303)
+
+
+@router.post("/settings/sonarr")
+def save_sonarr_settings(
+    sonarr_base_url: str = Form(""),
+    sonarr_api_key: str = Form(""),
+    sonarr_default_root_folder: str = Form(""),
+    sonarr_default_quality_profile_id: int | None = Form(None),
+    sonarr_defaults_included: bool = Form(False),
+    service: SettingsService = Depends(get_settings_service),
+) -> RedirectResponse:
+    # The combined form includes this marker even when both defaults are cleared.
+    defaults = None
+    if sonarr_defaults_included:
+        defaults = (sonarr_default_root_folder, sonarr_default_quality_profile_id)
+    service.save_sonarr_settings(sonarr_base_url, sonarr_api_key, defaults=defaults)
+    return RedirectResponse("/settings?sonarr_saved=true#sonarr", status_code=303)
+
+
+@router.post("/settings/sonarr/test", response_class=HTMLResponse)
+def test_sonarr_connection(
+    sonarr_base_url: str = Form(""),
+    sonarr_api_key: str = Form(""),
+    service: SettingsService = Depends(get_settings_service),
+) -> HTMLResponse:
+    return HTMLResponse(service.test_sonarr_connection(sonarr_base_url, sonarr_api_key))
+
+
+@router.post("/settings/sonarr/options", response_class=HTMLResponse)
+def sonarr_options(
+    request: Request,
+    sonarr_base_url: str = Form(""),
+    sonarr_api_key: str = Form(""),
+    sonarr_default_root_folder: str | None = Form(None),
+    sonarr_default_quality_profile_id: int | None = Form(None),
+    keep_selection: bool = Form(False),
+    service: SettingsService = Depends(get_settings_service),
+) -> HTMLResponse:
+    row = service.get_sonarr_row()
+    if row and not keep_selection:
+        sonarr_default_root_folder = row.default_root_folder
+        sonarr_default_quality_profile_id = row.default_quality_profile_id
+    return templates.TemplateResponse(
+        request,
+        "partials/settings_sonarr_options.html",
+        {"sonarr_options": {
+            **service.sonarr_options(sonarr_base_url, sonarr_api_key),
+            "current_root_folder": sonarr_default_root_folder,
+            "current_profile_id": sonarr_default_quality_profile_id,
+        }},
+    )
 
 
 @router.post("/settings/run-search-now", response_class=HTMLResponse)

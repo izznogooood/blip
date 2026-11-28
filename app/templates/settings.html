@@ -144,5 +144,73 @@
       Save settings
     </button>
   </form>
+
+  <section id="sonarr" class="mt-8 border-t border-slate-800 pt-6" aria-labelledby="sonarr-heading">
+    <h2 id="sonarr-heading" class="text-lg font-semibold">Sonarr <span class="text-sm font-normal text-slate-400">(optional)</span></h2>
+    <form method="post" action="/settings/sonarr" class="mt-4 space-y-4">
+      <div>
+        <label for="sonarr-base-url" class="block text-sm font-medium text-slate-300 mb-1">Sonarr base URL</label>
+        <input
+          id="sonarr-base-url"
+          type="url"
+          name="sonarr_base_url"
+          value="{{ sonarr_base_url or '' }}"
+          placeholder="{% if sonarr_effective_url and not sonarr_base_url %}{{ sonarr_effective_url }} (from environment){% else %}http://192.168.1.50:8989{% endif %}"
+          class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
+        />
+      </div>
+      <div>
+        <label for="sonarr-api-key" class="block text-sm font-medium text-slate-300 mb-1">Sonarr API key</label>
+        <input
+          id="sonarr-api-key"
+          type="password"
+          name="sonarr_api_key"
+          autocomplete="new-password"
+          placeholder="{% if sonarr_key_saved %}saved — leave blank to keep{% elif sonarr_key_configured %}set via environment — leave blank to keep{% else %}not set{% endif %}"
+          class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
+        />
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          hx-post="/settings/sonarr/test"
+          hx-target="#sonarr-test-result"
+          hx-swap="innerHTML"
+          hx-params="sonarr_base_url,sonarr_api_key"
+          hx-disabled-elt="this"
+          class="rounded-md bg-slate-700 px-4 py-2 text-sm font-medium hover:bg-slate-600 disabled:opacity-50"
+        >
+          Test connection
+        </button>
+        <p id="sonarr-test-result" role="status" class="text-sm text-slate-300"></p>
+      </div>
+      <div id="sonarr-defaults" class="space-y-4">
+        <input type="hidden" name="sonarr_defaults_included" value="true" />
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h3 class="text-sm font-semibold text-slate-200">Sonarr defaults</h3>
+          <button
+            type="button"
+            hx-post="/settings/sonarr/options"
+            hx-target="#sonarr-options"
+            hx-params="sonarr_base_url,sonarr_api_key,sonarr_default_root_folder,sonarr_default_quality_profile_id,keep_selection"
+            hx-vals='{"keep_selection": true}'
+            hx-disabled-elt="this"
+            class="rounded-md bg-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-600 disabled:opacity-50"
+          >
+            Load Sonarr options
+          </button>
+        </div>
+        <div id="sonarr-options">
+          {% include "partials/settings_sonarr_options.html" %}
+        </div>
+      </div>
+      <button type="submit" class="rounded-md bg-slate-100 text-slate-900 px-4 py-2 text-sm font-semibold hover:bg-white">
+        Save Sonarr settings
+      </button>
+      {% if sonarr_saved %}
+      <p role="status" class="text-sm text-slate-300">Sonarr settings saved.</p>
+      {% endif %}
+    </form>
+  </section>
 </div>
 {% endblock %}

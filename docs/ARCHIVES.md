@@ -179,3 +179,36 @@ Goal: Replace the broken `MissingMoviesSearch` command (which ignores `filterKey
 - `docker compose up -d --build` succeeded, and `/health` returned OK on port 8080 after startup.
 - Browser acceptance passed on 2026-11-28 against a disposable HTTP fixture. Both card and modal showed the error during an outage and then sent the selected nondefault profile (ID 3) on retry.
 - Live Radarr verification remains pending. The browser check used synthetic titles and responses.
+
+## Milestone 14: Optional Sonarr connection
+
+### M14.1 · Connect and test Sonarr
+
+> Implement M14.1 only. Read AGENTS.md and this session. State the files you will touch, deliver the behavior below, and follow the shared session workflow.
+
+- **Start here** — Mirror app/clients/radarr_client.py and app/services/settings_service.py.
+- **Build** — Add SONARR_BASE_URL and SONARR_API_KEY env fallbacks and independent settings form. Register a separate singleton table with nullable connection, root folder and profile fields in init_db so existing databases upgrade. Test connection via server-side GET /api/v3/system/status with X-Api-Key. Blank key keeps saved value.
+- **Automated checks** — Test old movie-only DB startup twice, configuration precedence, timeout and rejected credentials with MockTransport.
+- **Try it** — Save a connection, reopen Settings and test it. The key field stays blank and movie settings persist.
+- **Stop** — Report results and pending manual checks. Next session after acceptance: M14.2.
+
+Automated checks passed with `.venv/bin/python -m pytest -q tests/test_settings_service.py tests/test_settings_routes.py` (23 tests) and `.venv/bin/python -m pytest -q` (178 tests).
+
+Runtime checks passed with `docker compose up -d --build` and `/health` on port 8080. A Chromium smoke test against a mock Sonarr verified saving, reopening with a blank key, movie settings persistence, and both accepted and rejected connection tests. The owner confirmed the live Sonarr connection test passed using credentials from `.env`.
+
+### M14.2 · Choose TV defaults
+
+> Implement M14.2 only. Read AGENTS.md and this session. State the files you will touch, deliver the behavior below, and follow the shared session workflow.
+
+- **Start here** — Sonarr settings from M14.1 and settings_radarr_options.html.
+- **Build** — Fetch /api/v3/rootfolder and /api/v3/qualityprofile. Use POST for browser reload. Save TV choices independently with SONARR_DEFAULT_ROOT_FOLDER and SONARR_DEFAULT_QUALITY_PROFILE_ID fallbacks. Preserve selections on outage.
+- **Automated checks** — Mock options and failed reload, verify independent saves.
+- **Try it** — Pick a TV folder and profile, reopen Settings and compare both TV and movie defaults.
+- **Stop** — Report results and pending manual checks. Next session after acceptance: M15.1.
+
+#### M14.2 handoff
+
+- Focused tests passed with `.venv/bin/python -m pytest -q tests/test_settings_service.py tests/test_settings_routes.py` (28 passed).
+- Full suite passed with `.venv/bin/python -m pytest -q` (183 passed).
+- `docker compose -p blip-m142-check up -d --build` succeeded and `/health` returned OK on port 8080.
+- Chromium confirmed live Sonarr and Radarr defaults persisted independently in the isolated Blip instance. A simulated Sonarr outage preserved the unsaved TV selection through POST reload and recovery.

@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.clients.radarr_client import RadarrClient
+from app.clients.sonarr_client import SonarrClient
 from app.core.config import Settings
 from app.core.database import Base, get_session
 from app.main import app
@@ -25,6 +26,10 @@ _CLEAN_ENV = Settings(
     radarr_default_root_folder=None,
     radarr_default_quality_profile_id=None,
     radarr_default_minimum_availability="released",
+    sonarr_base_url=None,
+    sonarr_api_key=None,
+    sonarr_default_root_folder=None,
+    sonarr_default_quality_profile_id=None,
 )
 
 
@@ -153,6 +158,218 @@ def test_secret_is_never_echoed_back(client: TestClient) -> None:
     )
     page = client.get("/settings").text
     assert "top-secret" not in page
+
+
+def test_sonarr_save_reopen_and_test_keeps_movie_settings(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def sonarr_response(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.host == "sonarr.test"
+        assert request.headers["X-Api-Key"] == "sonarr-secret"
+        payloads = {
+            "/tv/api/v3/system/status": {"appName": "Sonarr", "version": "4.0"},
+            "/tv/api/v3/rootfolder": [],
+            "/tv/api/v3/qualityprofile": [],
+        }
+        return httpx.Response(200, json=payloads[request.url.path])
+
+    transport = httpx.MockTransport(sonarr_response)
+    monkeypatch.setattr(
+        "app.services.settings_service.SonarrClient",
+        lambda url, key: SonarrClient(url, key, transport=transport),
+    )
+    client.post(
+        "/settings",
+        data={"tmdb_api_key": "tmdb-secret", "radarr_default_quality_profile_id": "4"},
+        follow_redirects=False,
+    )
+    for key in ("sonarr-secret", ""):
+        response = client.post(
+            "/settings/sonarr",
+            data={"sonarr_base_url": "http://sonarr.test/tv/", "sonarr_api_key": key},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/settings?sonarr_saved=true#sonarr"
+
+    page = client.get("/settings")
+    assert 'action="/settings/sonarr"' in page.text
+    assert 'hx-post="/settings/sonarr/test"' in page.text
+    assert 'hx-post="/settings/sonarr/options"' in page.text
+    assert 'hx-params="sonarr_base_url,sonarr_api_key"' in page.text
+    assert page.text.count('type="submit"') == 2
+    assert 'name="sonarr_defaults_included" value="true"' in page.text
+    assert 'value="http://sonarr.test/tv/"' in page.text
+    assert 'name="sonarr_api_key"' in page.text
+    assert "saved — leave blank to keep" in page.text
+    assert "sonarr-secret" not in page.text
+
+    response = client.post("/settings/sonarr/test", data={"sonarr_api_key": ""})
+    assert response.status_code == 200
+    assert response.text == "Connected to Sonarr."
+    with client._factory() as session:
+        resolved = SettingsService(session).resolve()
+        assert resolved.tmdb_api_key == "tmdb-secret"
+        assert resolved.radarr_default_quality_profile_id == 4
+
+
+@pytest.mark.parametrize(
+    ("status_code", "message"),
+    [
+        (None, "The Sonarr connection timed out."),
+        (401, "Sonarr rejected the API key."),
+        (403, "Sonarr rejected the API key."),
+        (200, "The server did not return a Sonarr status response."),
+    ],
+)
+def test_sonarr_test_reports_upstream_failure_without_saving(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, status_code, message
+) -> None:
+    def sonarr_response(request: httpx.Request) -> httpx.Response:
+        assert request.headers["X-Api-Key"] == "unsaved-secret"
+        if status_code is None:
+            raise httpx.ReadTimeout("unsaved-secret", request=request)
+        return httpx.Response(status_code, json={"appName": "Radarr", "detail": "unsaved-secret"})
+
+    transport = httpx.MockTransport(sonarr_response)
+    monkeypatch.setattr(
+        "app.services.settings_service.SonarrClient",
+        lambda url, key: SonarrClient(url, key, transport=transport),
+    )
+    response = client.post(
+        "/settings/sonarr/test",
+        data={"sonarr_base_url": "http://sonarr.test", "sonarr_api_key": "unsaved-secret"},
+    )
+    assert response.status_code == 200
+    assert response.text == message
+    with client._factory() as session:
+        assert SettingsService(session).get_sonarr_row() is None
+
+
+def test_sonarr_options_reload_and_combined_save(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected_host, expected_key = "preview.test", "preview-secret"
+    calls = []
+
+    def sonarr_response(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.host == expected_host
+        assert request.headers["X-Api-Key"] == expected_key
+        calls.append(request.url.path)
+        payloads = {
+            "/tv/api/v3/rootfolder": [{"path": "/series"}, {"path": "/anime"}],
+            "/tv/api/v3/qualityprofile": [{"id": 6, "name": "TV HD"}, {"id": 7, "name": "TV UHD"}],
+        }
+        return httpx.Response(200, json=payloads[request.url.path])
+
+    transport = httpx.MockTransport(sonarr_response)
+    monkeypatch.setattr(
+        "app.services.settings_service.SonarrClient",
+        lambda url, key: SonarrClient(url, key, transport=transport),
+    )
+    assert client.get("/settings/sonarr/options").status_code == 405
+    reload = client.post(
+        "/settings/sonarr/options",
+        data={"sonarr_base_url": " http://preview.test/tv/ ", "sonarr_api_key": " preview-secret "},
+    )
+    assert reload.status_code == 200
+    assert calls == ["/tv/api/v3/rootfolder", "/tv/api/v3/qualityprofile"]
+    assert '<option value="/series">/series</option>' in reload.text
+    assert '<option value="6">TV HD</option>' in reload.text
+    assert "preview-secret" not in reload.text
+
+    with client._factory() as session:
+        service = SettingsService(session, env=_CLEAN_ENV)
+        assert service.get_sonarr_row() is None
+        service.save({"radarr_default_root_folder": "/movies", "radarr_default_quality_profile_id": 3})
+
+    response = client.post(
+        "/settings/sonarr",
+        data={
+            "sonarr_base_url": "http://saved.test/tv/",
+            "sonarr_api_key": "saved-secret",
+            "sonarr_defaults_included": "true",
+            "sonarr_default_root_folder": "/series",
+            "sonarr_default_quality_profile_id": "6",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    expected_host, expected_key = "saved.test", "saved-secret"
+    page = client.get(response.headers["location"])
+    assert '<option value="/series" selected>/series</option>' in page.text
+    assert '<option value="6" selected>TV HD</option>' in page.text
+    assert "saved-secret" not in page.text
+    assert "Sonarr settings saved." in page.text
+    assert client.post("/settings/sonarr/defaults").status_code == 404
+    with client._factory() as session:
+        service = SettingsService(session, env=_CLEAN_ENV)
+        assert service.resolve().radarr_default_root_folder == "/movies"
+        assert service.resolve().radarr_default_quality_profile_id == 3
+        assert service.resolve_sonarr().api_key == "saved-secret"
+
+    for data, expected in [
+        ({}, ("/series", 6)),
+        (
+            {
+                "sonarr_defaults_included": "true",
+                "sonarr_default_root_folder": "",
+                "sonarr_default_quality_profile_id": "",
+            },
+            (None, None),
+        ),
+    ]:
+        response = client.post(
+            "/settings/sonarr",
+            data={"sonarr_base_url": "http://saved.test/tv/", "sonarr_api_key": "", **data},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        with client._factory() as session:
+            saved = SettingsService(session, env=_CLEAN_ENV).resolve_sonarr()
+            assert (saved.default_root_folder, saved.default_quality_profile_id) == expected
+            assert saved.api_key == "saved-secret"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "invalid payload", "empty options"])
+def test_sonarr_options_preserve_saved_and_unsaved_choices(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    def sonarr_response(request: httpx.Request) -> httpx.Response:
+        if failure == "timeout":
+            raise httpx.ReadTimeout("saved-secret", request=request)
+        return httpx.Response(200, json=({"error": "saved-secret"} if failure == "invalid payload" else []))
+
+    transport = httpx.MockTransport(sonarr_response)
+    monkeypatch.setattr(
+        "app.services.settings_service.SonarrClient",
+        lambda url, key: SonarrClient(url, key, transport=transport),
+    )
+    with client._factory() as session:
+        service = SettingsService(session, env=_CLEAN_ENV)
+        service.save_sonarr_settings("http://saved.test", "saved-secret", defaults=("/series", 6))
+
+    page = client.get("/settings")
+    assert '<option value="/series" selected>/series (unavailable)</option>' in page.text
+    assert '<option value="6" selected>Profile 6 (unavailable)</option>' in page.text
+    reload = client.post(
+        "/settings/sonarr/options",
+        data={
+            "keep_selection": "true",
+            "sonarr_default_root_folder": "/anime",
+            "sonarr_default_quality_profile_id": "",
+        },
+    )
+    assert reload.status_code == 200
+    assert ("Could not load options from Sonarr" in reload.text) == (failure != "empty options")
+    assert '<option value="/anime" selected>/anime (unavailable)</option>' in reload.text
+    assert 'value="6"' not in reload.text
+    assert "saved-secret" not in reload.text
+    with client._factory() as session:
+        saved = SettingsService(session, env=_CLEAN_ENV).resolve_sonarr()
+        assert (saved.default_root_folder, saved.default_quality_profile_id) == ("/series", 6)
 
 
 def test_blank_secret_keeps_existing_value(client: TestClient) -> None:
