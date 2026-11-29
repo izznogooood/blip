@@ -1,6 +1,6 @@
 # Blip — Claude Instructions
 
-Blip is a LAN-hosted movie discovery app: browse TMDB lists, add movies to Radarr.
+Blip is a self-hosted dashboard for Radarr and Sonarr. Discover movies and TV shows, choose which seasons to monitor, and review stuck imports before replacing a release.
 
 ## Reading docs (IMPORTANT — token discipline)
 
