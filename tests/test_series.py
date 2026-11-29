@@ -658,9 +658,11 @@ def test_failed_monitoring_save_shows_actual_flags(
     assert _SONARR_KEY not in response.text + caplog.text
 
 
-@pytest.mark.parametrize("has_missing", [True, False])
+@pytest.mark.parametrize(("has_missing", "command_result"), [
+    (False, "valid"), (True, "valid"), (True, "html"), (True, "invalid_id"),
+])
 def test_season_search_only_sends_missing_aired_episode_ids(
-    browse: Callable, library_show: dict, has_missing: bool,
+    browse: Callable, library_show: dict, has_missing: bool, command_result: str,
 ) -> None:
     posts = []
     episode = {"seriesId": 9, "seasonNumber": 4, "hasFile": False, "airDateUtc": "2000-04-01T12:00:00Z"}
@@ -686,15 +688,23 @@ def test_season_search_only_sends_missing_aired_episode_ids(
             ])
         assert request.method == "POST" and request.url.path == "/api/v3/command"
         posts.append(loads(request.content))
-        return httpx.Response(201)
+        if command_result == "html":
+            return httpx.Response(200, text="<html>Maintenance</html>")
+        return httpx.Response(201, json={"id": True if command_result == "invalid_id" else 42})
 
     client = browse(_season_tmdb, sonarr)
     response = client.post("/series/43/manage", data={"action": "search", "season_number": 4})
-    assert response.status_code == 200
     if has_missing:
         assert posts == [{"name": "EpisodeSearch", "episodeIds": [7]}]
-        assert "Search queued in Sonarr." in response.text
+        if command_result == "valid":
+            assert response.status_code == 200
+            assert "Search queued in Sonarr." in response.text
+        else:
+            assert response.status_code == 502
+            assert "Sonarr did not confirm the season search" in response.text
+            assert "Search queued in Sonarr." not in response.text
     else:
+        assert response.status_code == 200
         assert posts == []
         assert "There are no missing aired episodes in this season." in response.text
     assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text

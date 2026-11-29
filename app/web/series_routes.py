@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.clients.sonarr_client import SonarrClient
+from app.clients.sonarr_client import SonarrClient, SonarrSearchOutcomeUnknown
 from app.clients.tmdb_client import TMDBClient
 from app.core.database import get_session
 from app.services.cache_service import CacheService
@@ -179,6 +179,9 @@ def manage_series(
             result = "saved"
     except SeriesManagementError as exc:
         management_error = str(exc)
+    except SonarrSearchOutcomeUnknown:
+        management_error = "Sonarr did not confirm the season search. Check Sonarr’s search activity."
+        status_code = 502
     except (httpx.HTTPError, JSONDecodeError, ValidationError) as exc:
         logger.warning("Sonarr season %s failed (%s, series_id=%s)", action, type(exc).__name__, series_id)
         management_error = (

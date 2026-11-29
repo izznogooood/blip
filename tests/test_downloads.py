@@ -555,6 +555,7 @@ class PackReplacementFixture:
         self.files = {1}
         self.files_after_removal = {1, 2}
         self.search_status = 201
+        self.search_json = {"id": 42}
         self.omit_after_removal = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -602,7 +603,9 @@ class PackReplacementFixture:
             return httpx.Response(204)
         assert (method, path) == ("POST", COMMAND)
         self.searches.append(json.loads(request.content))
-        return httpx.Response(self.search_status, json={"id": 42})
+        if self.search_json is None:
+            return httpx.Response(self.search_status, text="<html>Maintenance</html>")
+        return httpx.Response(self.search_status, json=self.search_json)
 
     def client(self, downloads_client):
         return downloads_client(lambda request: pytest.fail("Unexpected Radarr call"),
@@ -733,9 +736,11 @@ def test_pack_replacement_stops_if_post_removal_episode_status_is_incomplete(dow
         assert fixture.searches == []
 
 
-def test_pack_replacement_reports_unknown_search_without_retry(downloads_client):
+@pytest.mark.parametrize(("status", "body"), [(500, {"id": 42}), (200, None), (201, {"id": 0})])
+def test_pack_replacement_reports_unknown_search_without_retry(downloads_client, status, body):
     fixture = PackReplacementFixture()
-    fixture.search_status = 500
+    fixture.search_status = status
+    fixture.search_json = body
     with fixture.client(downloads_client) as client:
         form = fixture.preview(client)
         result = client.post(fixture.replace_path, data=form)

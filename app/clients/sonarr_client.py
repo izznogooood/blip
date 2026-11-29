@@ -1,3 +1,5 @@
+from json import JSONDecodeError
+
 import httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -56,6 +58,10 @@ class SeriesLookup(SeriesIdentity):
     seasons: list[Season] = Field(default_factory=list)
 
 
+class SonarrSearchOutcomeUnknown(ValueError):
+    pass
+
+
 class SonarrClient:
     """HTTP wrapper for the Sonarr v3 API."""
 
@@ -109,9 +115,16 @@ class SonarrClient:
 
     def search_episodes(self, episode_ids: list[int]) -> None:
         with self._http_client() as client:
-            client.post("/api/v3/command", json={
+            response = client.post("/api/v3/command", json={
                 "name": "EpisodeSearch", "episodeIds": episode_ids,
             }).raise_for_status()
+        try:
+            command = response.json()
+        except (JSONDecodeError, UnicodeDecodeError) as exc:
+            raise SonarrSearchOutcomeUnknown from exc
+        command_id = command.get("id") if isinstance(command, dict) else None
+        if type(command_id) is not int or command_id <= 0:
+            raise SonarrSearchOutcomeUnknown
 
     def lookup_series(self, tvdb_id: int) -> list[SeriesLookup]:
         payload = self._get("series/lookup", params={"term": f"tvdb:{tvdb_id}"})
