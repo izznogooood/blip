@@ -17,7 +17,7 @@ from app.services.search_schedule_service import (
     SCHEDULE_OPTIONS,
     SearchScheduleService,
 )
-from app.services.settings_service import SettingsService, SonarrAPIKeyRequired
+from app.services.settings_service import InvalidSonarrURL, SettingsService, SonarrAPIKeyRequired
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def settings_page(
         **options,
         "saved": saved,
         "sonarr_saved": sonarr_saved,
-        "sonarr_base_url": sonarr_row.base_url if sonarr_row else None,
+        "sonarr_base_url": sonarr.base_url if sonarr_row and sonarr_row.base_url else None,
         "sonarr_effective_url": sonarr.base_url,
         "sonarr_key_saved": bool(sonarr_row and sonarr_row.api_key),
         "sonarr_key_configured": bool(sonarr.api_key),
@@ -208,7 +208,7 @@ def save_sonarr_settings(
         defaults = (sonarr_default_root_folder, sonarr_default_quality_profile_id)
     try:
         service.save_sonarr_settings(sonarr_base_url, sonarr_api_key, defaults=defaults)
-    except SonarrAPIKeyRequired as exc:
+    except (InvalidSonarrURL, SonarrAPIKeyRequired) as exc:
         return HTMLResponse(str(exc), status_code=400)
     return RedirectResponse("/settings?sonarr_saved=true#sonarr", status_code=303)
 

@@ -12,6 +12,7 @@ from app.core.database import Base, get_session
 from app.main import app
 from app.models.search_schedule import SearchSchedule  # noqa: F401  registers table
 from app.models.settings import AppSettings  # noqa: F401  registers the table
+from app.models.sonarr_settings import SonarrSettings
 from app.services.search_schedule_service import SearchScheduleService
 from app.services.settings_service import SettingsService
 from app.web.settings_routes import get_schedule_service, get_settings_service
@@ -212,6 +213,39 @@ def test_sonarr_save_reopen_and_test_keeps_movie_settings(
         resolved = SettingsService(session).resolve()
         assert resolved.tmdb_api_key == "tmdb-secret"
         assert resolved.radarr_default_quality_profile_id == 4
+
+
+@pytest.mark.parametrize("url", [
+    "http://dummy-user:dummy-password@sonarr.test/tv",
+    "http://sonarr.test/tv?token=dummy-password",
+    "http://sonarr.test/tv#dummy-password",
+])
+def test_sonarr_save_rejects_unsafe_url(client: TestClient, url: str) -> None:
+    form = {"sonarr_base_url": url, "sonarr_api_key": "dummy-key"}
+    response = client.post("/settings/sonarr", data=form)
+    assert response.status_code == 400
+    assert response.text == client.post("/settings/sonarr/test", data=form).text
+    assert "without credentials" in response.text
+    assert "dummy-" not in response.text + client.get("/settings").text
+    with client._factory() as session:
+        assert SettingsService(session).get_sonarr_row() is None
+
+
+@pytest.mark.parametrize("source", ["database", "environment"])
+def test_settings_hides_existing_unsafe_sonarr_url(client, monkeypatch, source):
+    url = "http://dummy-user:dummy-password@sonarr.test/tv"
+    if source == "database":
+        with client._factory() as session:
+            session.add(SonarrSettings(id=1, base_url=url, api_key="dummy-key"))
+            session.commit()
+    else:
+        monkeypatch.setattr(_CLEAN_ENV, "sonarr_base_url", url)
+        monkeypatch.setattr(_CLEAN_ENV, "sonarr_api_key", "dummy-key")
+
+    page = client.get("/settings")
+    assert page.status_code == 200
+    assert 'name="sonarr_base_url"' in page.text
+    assert "dummy-" not in page.text
 
 
 @pytest.mark.parametrize(

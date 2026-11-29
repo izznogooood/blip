@@ -26,6 +26,10 @@ class SonarrAPIKeyRequired(ValueError):
         super().__init__("Enter a Sonarr API key when changing the scheme, host, or port.")
 
 
+class InvalidSonarrURL(ValueError):
+    pass
+
+
 class SettingsService:
     """Read/write app settings, with environment variables as the fallback.
 
@@ -79,6 +83,8 @@ class SettingsService:
     def resolve_sonarr(self) -> ResolvedSonarrSettings:
         row = self.get_sonarr_row()
         base_url = (row.base_url if row else None) or self._env.sonarr_base_url
+        if base_url and _sonarr_url_error(base_url):
+            base_url = None
         api_key = row.api_key if row else None
         if not api_key and _sonarr_origin(base_url) == _sonarr_origin(self._env.sonarr_base_url):
             api_key = self._env.sonarr_api_key
@@ -101,7 +107,11 @@ class SettingsService:
         *,
         defaults: tuple[str, int | None] | None = None,
     ) -> None:
-        values: dict[str, str | int | None] = {"base_url": base_url.strip() or None}
+        base_url = base_url.strip()
+        destination = base_url or self._env.sonarr_base_url
+        if destination and (error := _sonarr_url_error(destination)):
+            raise InvalidSonarrURL(error)
+        values: dict[str, str | int | None] = {"base_url": base_url or None}
         key = api_key.strip()
         same_configured_url = None
         if key:
@@ -110,7 +120,6 @@ class SettingsService:
             row = self.get_sonarr_row()
             stored_url = row.base_url if row else None
             configured_url = stored_url or self._env.sonarr_base_url
-            destination = base_url.strip() or self._env.sonarr_base_url
             if _sonarr_origin(destination) != _sonarr_origin(configured_url):
                 raise SonarrAPIKeyRequired()
             # A concurrent save must not move a newly stored key to this URL.
@@ -193,7 +202,10 @@ class SettingsService:
 
 
 def _sonarr_url_error(base_url: str) -> str | None:
-    url = httpx.URL(base_url)
+    try:
+        url = httpx.URL(base_url)
+    except (httpx.InvalidURL, ValueError):
+        return "Enter a valid HTTP or HTTPS base URL for Sonarr."
     if url.scheme not in ("http", "https") or not url.host:
         return "Enter an HTTP or HTTPS base URL for Sonarr."
     if url.userinfo or url.query or url.fragment:
