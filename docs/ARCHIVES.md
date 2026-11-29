@@ -144,6 +144,8 @@ Goal: Replace the broken `MissingMoviesSearch` command (which ignores `filterKey
 
 ## Milestone 13: Movie workflow fixes
 
+The full pytest suite had 165 passing tests before M13.
+
 ### M13.1 · Private Radarr options reload
 
 > Implement M13.1 only. Read AGENTS.md and this session. State the files you will touch, deliver the behavior below, and follow the shared session workflow.
@@ -343,6 +345,7 @@ Use one fresh SOL session per heading. Follow the [session workflow](IMPLEMENTAT
 ## Milestone 17: Reviewed release replacement
 
 Use one fresh SOL session per heading. Follow the [session workflow](IMPLEMENTATION_PLAN.md#session-workflow).
+Use the focused pytest commands in the handoff notes to replay synthetic failures without a real failed torrent. Use disposable releases for live replacement tests.
 
 ### M17.1 · Preview a replacement
 
@@ -384,7 +387,7 @@ Use one fresh SOL session per heading. Follow the [session workflow](IMPLEMENTAT
 - **Build** — Reuse the persisted claim and recovery flow. Revalidate all episodes and pack identity. Delete once with the same flags. Recheck episode files after removal and send one EpisodeSearch for affected missing episodes. Skip search when all are present.
 - **Automated checks** — Fixture partial pack across pages. Assert one deletion, one filtered command, safe repeat confirmation and search-only retry after restart.
 - **Try it** — Run the partial-pack test. For a disposable live pack compare affected episodes and search activity with existing files.
-- **Stop** — Report results and pending manual checks. Next session after acceptance: [M18.1 · Showcase Blip v2](milestones/M18.md#m181--showcase-blip-v2).
+- **Stop** — Report results and pending manual checks. Next session after acceptance: [M18.1 · Showcase Blip v2](#m181--showcase-blip-v2).
 
 #### M17.3 handoff
 
@@ -392,3 +395,16 @@ Use one fresh SOL session per heading. Follow the [session workflow](IMPLEMENTAT
 - Automated checks passed with `.venv/bin/python -m pytest -q tests/test_downloads.py` (44) and `.venv/bin/python -m pytest -q` (257) against isolated SQLite.
 - The isolated Compose build passed `/health` and HTTP checks for review, confirmation, duplicate submission, restart, and search-only retry against a Sonarr fixture.
 - Manual verification with a disposable live Sonarr pack is pending, including comparison of existing files and search activity.
+
+## Milestone 18: v2 README showcase
+
+### M18.1 · Showcase Blip v2
+
+> Start after M17 is accepted. Read AGENTS.md and follow the [session workflow](IMPLEMENTATION_PLAN.md#session-workflow). Update the README and its screenshot assets for the finished v2.
+
+- **Images** — Show how to run the bleeding-edge development image in the Docker examples.
+- **Build** — Rewrite the opening and Features section around what users can do with v2. Showcase movie discovery and Radarr, series discovery and Sonarr season controls, Import Issues, and reviewed release replacement. Use the public labels from the app.
+- **Screenshots** — Replace the lead screenshot with a current v2 view and add screenshots that illustrate the key new workflows. Use sample data and keep credentials, private hostnames, and local library details out of the images.
+- **Setup** — Keep Docker Quick Start easy to find and check the examples against the shipped configuration. Explain which integrations each workflow needs, including optional Sonarr setup.
+- **Checks** — Verify relative links and images, preview the rendered README, and check that the documented commands and workflows match the accepted build. Run the full pytest suite.
+- **Stop** — Report verification results. After acceptance, archive this milestone and mark the v2 roadmap complete.

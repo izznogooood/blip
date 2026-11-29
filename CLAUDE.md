@@ -28,22 +28,25 @@ Jinja2 + HTMX + Alpine.js + Tailwind (CDN). Docker Compose is the run path.
 
 ## Workflow
 
-v1 (milestones 1–11) is complete. Default to the lightweight path; use the milestone
-path only when starting a planned milestone.
+Use the lightweight path by default. Use the milestone path for planned milestone work.
 
 **Default (bugfix / small feature):**
 1. State the files you'll touch.
 2. Implement. Run `pytest -q`.
 3. Report: files changed, commands run, assumptions.
 
-**Milestone path (starting a planned milestone):**
-1. Read the current milestone section in docs/IMPLEMENTATION_PLAN.md. State files to create/change.
-2. Implement only that milestone. Run `pytest -q`.
-3. On completion: mark milestone ✅ in the plan, move details to docs/ARCHIVES.md,
-   leave max 5 one-line handoff bullets.
+### Milestone path
 
-**Either path:** a new architectural choice → add a short ADR (≤10 lines) to
-docs/DECISIONS.md and a one-line entry to its index.
+1. Read the [active milestone](docs/IMPLEMENTATION_PLAN.md#active-milestone) and its assigned session. State which files you’ll touch and deliver one working slice per session.
+2. Add focused pytest cases for the changed behavior. Use synthetic upstream responses to exercise failures or destructive actions when relevant.
+3. Run the focused cases, then `.venv/bin/python -m pytest -q`. Include the exact focused test command in the handoff.
+4. For runtime verification, build and start Blip with `docker compose up -d --build` under the test cleanup rules below. Check `/health` on the configured port (default 8080) and follow the session’s **Try it** instructions, if present.
+5. Report files, commands, results, and assumptions. Record automated and manual results separately and mark any outstanding checks as pending. Advance the active pointer if more sessions remain. When the milestone is complete, mark it ✅, move its details to [the archive](docs/ARCHIVES.md), update the progress link, reset the active pointer, and leave at most five one-line handoff bullets.
+
+### Both paths
+
+For a new architectural choice, add a short ADR (≤10 lines) to docs/DECISIONS.md
+and a one-line entry to its index.
 
 **Test cleanup.** Check what is already running before starting an app, container,
 or mock service. Use an isolated instance for tests that require a restart or
