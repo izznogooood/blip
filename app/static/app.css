@@ -3,6 +3,13 @@
 /* Hide Alpine-managed content until initialized to prevent flicker. */
 [x-cloak] { display: none !important; }
 
+[data-downloads-badge]:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.25rem;
+}
+
 /* HTMX loading indicator: shown only while a request tagged via
    hx-indicator is in flight. !important needed for the same reason as
    [x-cloak] above — Tailwind's CDN script injects its stylesheet after

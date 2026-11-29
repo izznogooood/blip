@@ -1,0 +1,46 @@
+{% for show in series %}
+<article id="series-card-{{ show.id }}" class="overflow-hidden rounded-lg bg-slate-800 shadow ring-1 ring-slate-700/50">
+  <a href="/series/{{ show.id }}{% if query %}?query={{ query | urlencode }}{% endif %}"
+     class="block h-full hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-300">
+  <div class="aspect-[2/3] bg-slate-700">
+    {% if show.poster_url %}
+    <img src="{{ show.poster_url }}" alt="Poster for {{ show.title }}" loading="lazy" class="h-full w-full object-cover" />
+    {% else %}
+    <div class="flex h-full items-center justify-center text-sm text-slate-400">No poster</div>
+    {% endif %}
+  </div>
+  <div class="p-3">
+    <h2 class="font-semibold leading-tight">{{ show.title }}</h2>
+    <div class="mt-1 flex items-center justify-between text-sm text-slate-400">
+      <span>{{ show.year or "—" }}</span>
+      {% if show.rating %}
+      <span><span aria-hidden="true">★</span> {{ "%.1f"|format(show.rating) }}</span>
+      {% endif %}
+    </div>
+  </div>
+  </a>
+</article>
+{% endfor %}
+
+{% if error or not series or next_page %}
+{# Replacing this element inserts the next cards and their new pagination control. #}
+<div id="series-pagination" class="col-span-full text-center">
+  {% if error %}
+  <p role="status" class="rounded-md border border-amber-700/50 bg-amber-900/20 px-4 py-3 text-amber-200">{{ error }}</p>
+  {% elif not series %}
+  <p role="status" class="py-8 text-slate-400">{% if append %}No more series on this page.{% elif query %}No series found for “{{ query }}”.{% else %}No series to show.{% endif %}</p>
+  {% endif %}
+  {% if next_page %}
+  {% set next_url = '/series?page=' ~ next_page ~ ('&query=' ~ (query | urlencode) if query else '') %}
+  <a href="{{ next_url }}"
+     hx-get="{{ next_url }}"
+     hx-target="#series-pagination"
+     hx-swap="outerHTML"
+     hx-sync="#series-search-form:drop"
+     hx-indicator="#series-loading"
+     class="mt-2 inline-block rounded-md bg-slate-700 px-5 py-2 font-medium hover:bg-slate-600">
+    {{ "Retry" if error else "Load More" }}
+  </a>
+  {% endif %}
+</div>
+{% endif %}

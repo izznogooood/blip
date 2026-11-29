@@ -1,3 +1,17 @@
+{% macro download_badge() -%}
+<span data-downloads-badge hidden class="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-xs font-semibold text-slate-900">
+  <span aria-hidden="true"></span><span class="sr-only"></span>
+</span>
+{%- endmacro %}
+{% macro discovery_links(mobile=false) %}
+  {% for path, label in [('/', 'Movies'), ('/series', 'Series')] %}
+  <a href="{{ path }}"{% if request.url.path == path %} aria-current="page"{% endif %}
+     {% if mobile %}@click="navOpen = false"{% endif %}
+     class="{{ 'block py-2' if mobile else 'py-1.5' }} rounded-md bg-slate-800 px-3 text-sm font-medium text-slate-300 hover:bg-slate-700 aria-[current=page]:bg-slate-100 aria-[current=page]:text-slate-900">
+    {{ label }}
+  </a>
+  {% endfor %}
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -33,10 +47,17 @@
           <span class="text-xs text-slate-400">Powered by</span>
           <img src="{{ url_for('static', path='blue_square.svg') }}" alt="The Movie Database (TMDB)" class="h-3 w-auto" />
         </a>
-        <a href="/settings"
-          class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-700">
-          Settings
-        </a>
+        <nav aria-label="Main navigation" class="flex items-center gap-2">
+          {{ discovery_links() }}
+          <a href="/downloads"{% if request.url.path == '/downloads' %} aria-current="page"{% endif %}
+            class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-700 aria-[current=page]:bg-slate-100 aria-[current=page]:text-slate-900">
+            Import Issues{{ download_badge() }}
+          </a>
+          <a href="/settings"
+            class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-700">
+            Settings
+          </a>
+        </nav>
       </div>
 
       {# Mobile header #}
@@ -80,6 +101,11 @@
         </button>
       </div>
 
+      <nav aria-label="Discovery" class="space-y-2">
+        {{ discovery_links(mobile=true) }}
+      </nav>
+
+      {% if lists %}
       {# Title search (mobile): a non-empty query takes over the grid. #}
       <div class="space-y-2">
         <input id="search-input-mobile"
@@ -97,7 +123,6 @@
         >
       </div>
 
-      {% if lists %}
       <div class="space-y-1">
         {% for id, label in lists %}
         <button
@@ -166,6 +191,11 @@
           <span>Powered by</span>
           <img src="{{ url_for('static', path='blue_square.svg') }}" alt="TMDB" class="h-3 w-auto" />
         </a>
+        <a href="/downloads"{% if request.url.path == '/downloads' %} aria-current="page"{% endif %}
+           @click="navOpen = false"
+           class="block rounded-md bg-slate-800 px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-700 aria-[current=page]:bg-slate-100 aria-[current=page]:text-slate-900">
+          Import Issues{{ download_badge() }}
+        </a>
         <a href="/settings"
            @click="navOpen = false"
            :class="window.location.pathname === '/settings'
@@ -181,7 +211,8 @@
     {% block content %}{% endblock %}
   </main>
 
-  <script src="{{ url_for('static', path='app.js') }}"></script>
+  <script src="{{ url_for('static', path='app.js') }}"
+    {% if download_issue_count is defined %}data-downloads-count='{{ download_issue_count | tojson }}'{% endif %}></script>
 </body>
 
 </html>

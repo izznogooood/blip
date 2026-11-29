@@ -25,15 +25,22 @@ Build in small vertical slices. One milestone per session. Keep the app runnable
 |---|---|
 | [13. Movie workflow fixes](ARCHIVES.md#milestone-13-movie-workflow-fixes) | ✅ Complete |
 | [14. Optional Sonarr connection](ARCHIVES.md#milestone-14-optional-sonarr-connection) | ✅ Complete |
-| [15. Downloads needing attention](milestones/M15.md) | ⬜ Not started |
-| [16. Series discovery and season controls](milestones/M16.md) | ⬜ Not started |
-| [17. Reviewed release replacement](milestones/M17.md) | ⬜ Not started |
+| [15. Downloads needing attention](ARCHIVES.md#milestone-15-downloads-needing-attention) | ✅ Complete |
+| [16. Series discovery and season controls](ARCHIVES.md#milestone-16-series-discovery-and-season-controls) | ✅ Complete |
+| [17. Reviewed release replacement](ARCHIVES.md#milestone-17-reviewed-release-replacement) | ✅ Complete |
+| [18. v2 README showcase](milestones/M18.md) | ⬜ Not started |
+
+### After v2
+
+| Milestone | Status |
+|---|---|
+| [19. Delete movies and whole shows](milestones/M19.md) | ⬜ Not started |
 
 Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
 
 ## Active milestone
 
-Next session is **M15.1**, [Read Radarr import issues](milestones/M15.md#m151--read-radarr-import-issues).
+**M17.3** is implemented and verified with fixtures. After M17 acceptance, the next session is **M18.1**, [Showcase Blip v2](milestones/M18.md#m181--showcase-blip-v2).
 
 ## Session workflow
 
@@ -71,3 +78,4 @@ ADRs: <new architectural choices → add an ADR to docs/DECISIONS.md>
 - Desktop genre controls now match the mobile pattern: each element owns its own HTMX attributes (`hx-get`, `hx-trigger`, `hx-include`); avoid the `from:` modifier in HTMX v2.
 - Title search: `GET /movies?query=` is a third mode of the movies endpoint (precedence query > genre_id > list), reusing the grid/Load More/modal/add pipeline. Backed by `TMDBClient.search` → `/search/movie` and `MovieService.search`. Search box in desktop nav + mobile drawer.
 - Radarr search: `search_missing()` now fetches the library, filters for monitored+missing+available, then sends `MoviesSearch` with explicit IDs (ADR-021). `filterKey`/`filterValue` removed from `command()` — Radarr silently ignored them.
+- Import Issues shows completed Radarr and Sonarr downloads with import warnings or errors. The shared desktop and mobile badge counts affected releases, grouping Sonarr season packs. See the [M15 handoff](ARCHIVES.md#m153-handoff).

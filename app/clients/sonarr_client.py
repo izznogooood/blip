@@ -1,5 +1,5 @@
 import httpx
-from pydantic import BaseModel, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 
 class RootFolder(BaseModel):
@@ -9,6 +9,50 @@ class RootFolder(BaseModel):
 class QualityProfile(BaseModel):
     id: int
     name: str
+
+
+class SeriesIdentity(BaseModel):
+    tvdb_id: int = Field(alias="tvdbId")
+
+
+class Season(BaseModel):
+    number: int = Field(alias="seasonNumber")
+
+
+class LibrarySeason(Season):
+    model_config = ConfigDict(extra="allow")
+
+    monitored: bool | None = None
+
+
+class LibrarySeries(SeriesIdentity):
+    model_config = ConfigDict(extra="allow")
+
+    id: int | None = Field(None, gt=0)
+    title: str | None = None
+    monitored: bool | None = None
+    monitor_new_items: str | None = Field(None, alias="monitorNewItems")
+    seasons: list[LibrarySeason] = Field(default_factory=list)
+
+
+class Episode(BaseModel):
+    id: int = Field(gt=0)
+    series_id: int = Field(alias="seriesId")
+    season_number: int = Field(alias="seasonNumber")
+    episode_number: int | None = Field(None, alias="episodeNumber")
+    has_file: bool = Field(alias="hasFile")
+    file_id: int = Field(0, alias="episodeFileId")
+    air_date_utc: AwareDatetime | None = Field(None, alias="airDateUtc")
+    monitored: bool | None = None
+
+    @property
+    def on_disk(self) -> bool:
+        return self.has_file or self.file_id > 0
+
+
+class SeriesLookup(SeriesIdentity):
+    title: str = ""
+    seasons: list[Season] = Field(default_factory=list)
 
 
 class SonarrClient:
@@ -36,13 +80,87 @@ class SonarrClient:
     def quality_profiles(self) -> list[QualityProfile]:
         return TypeAdapter(list[QualityProfile]).validate_python(self._get("qualityprofile"))
 
-    def _get(self, endpoint: str) -> object:
-        with httpx.Client(
+    def library_series(self, tvdb_id: int) -> list[LibrarySeries]:
+        payload = self._get("series", params={"tvdbId": tvdb_id})
+        return TypeAdapter(list[LibrarySeries]).validate_python(payload)
+
+    def series(self, series_id: int) -> LibrarySeries:
+        return LibrarySeries.model_validate(self._get(f"series/{series_id}"))
+
+    def update_series(self, series_id: int, series: LibrarySeries) -> None:
+        with self._http_client() as client:
+            client.put(
+                f"/api/v3/series/{series_id}",
+                params={"moveFiles": "false"},
+                json=series.model_dump(mode="json", by_alias=True, exclude_unset=True),
+            ).raise_for_status()
+
+    def episodes(self, series_id: int, *, season_number: int | None = None) -> list[Episode]:
+        params = {"seriesId": series_id}
+        if season_number is not None:
+            params["seasonNumber"] = season_number
+        payload = self._get("episode", params=params)
+        return TypeAdapter(list[Episode]).validate_python(payload)
+
+    def episodes_by_ids(self, episode_ids: list[int]) -> list[Episode]:
+        payload = self._get("episode", params={"episodeIds": episode_ids})
+        return TypeAdapter(list[Episode]).validate_python(payload)
+
+    def search_episodes(self, episode_ids: list[int]) -> None:
+        with self._http_client() as client:
+            client.post("/api/v3/command", json={
+                "name": "EpisodeSearch", "episodeIds": episode_ids,
+            }).raise_for_status()
+
+    def lookup_series(self, tvdb_id: int) -> list[SeriesLookup]:
+        payload = self._get("series/lookup", params={"term": f"tvdb:{tvdb_id}"})
+        return TypeAdapter(list[SeriesLookup]).validate_python(payload)
+
+    def add_series(self, payload: dict) -> None:
+        # A successful POST can return only a Location header.
+        with self._http_client() as client:
+            client.post("/api/v3/series", json=payload).raise_for_status()
+
+    def queue_page(self, page: int, *, page_size: int = 100) -> object:
+        return self._get("queue", params={
+            "page": page,
+            "pageSize": page_size,
+            "sortKey": "added",
+            "sortDirection": "ascending",
+            "includeUnknownSeriesItems": True,
+            "includeSeries": True,
+            "includeEpisode": True,
+        })
+
+    @property
+    def instance_url(self) -> str:
+        return self._base_url
+
+    def remove_release(self, queue_id: int) -> None:
+        with self._http_client() as client:
+            response = client.delete(
+                f"/api/v3/queue/{queue_id}",
+                params={"removeFromClient": True, "blocklist": True, "skipRedownload": True},
+            )
+            response.raise_for_status()
+            if response.status_code not in {200, 204}:
+                raise ValueError("Sonarr did not acknowledge queue removal")
+
+    def grab_history_page(self, download_id: str, page: int) -> object:
+        return self._get("history", params={
+            "downloadId": download_id, "eventType": 1, "page": page, "pageSize": 100,
+        })
+
+    def _get(self, endpoint: str, *, params: dict[str, str | int | bool | list[int]] | None = None) -> object:
+        with self._http_client() as client:
+            response = client.get(f"/api/v3/{endpoint}", params=params)
+            response.raise_for_status()
+            return response.json()
+
+    def _http_client(self) -> httpx.Client:
+        return httpx.Client(
             base_url=self._base_url,
             headers={"X-Api-Key": self._api_key},
             timeout=self._timeout,
             transport=self._transport,
-        ) as client:
-            response = client.get(f"/api/v3/{endpoint}")
-            response.raise_for_status()
-            return response.json()
+        )

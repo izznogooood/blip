@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Review release · {{ app_name }}{% endblock %}
+
+{% block content %}
+<section class="mx-auto max-w-2xl space-y-5">
+  <h1 class="text-xl font-semibold">Review release</h1>
+  {% if review.title %}
+  <h2 class="break-words font-semibold text-slate-200">{{ review.title }}</h2>
+  <div class="space-y-2 text-sm">
+    <h3 class="font-semibold">Import reason</h3>
+    {% if review.reasons %}
+    <ul class="list-disc space-y-1 pl-5 text-slate-300">
+      {% for reason in review.reasons %}<li class="whitespace-pre-line break-words">{{ reason }}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-slate-300">The service reported an import issue without a detailed message.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if review.ineligible_reason %}
+  <div class="rounded-md border border-amber-800 p-4 text-sm text-amber-200">
+    <h2 class="font-semibold">Ineligible for replacement</h2>
+    <p class="mt-1">{{ review.ineligible_reason }}</p>
+  </div>
+  {% else %}
+  <div class="space-y-2 rounded-md border border-slate-700 p-4 text-sm text-slate-300">
+    <h2 class="font-semibold text-slate-100">Removal scope</h2>
+    <p>Replacing this release would remove the entire download from the download client, including its downloaded files.</p>
+    <p class="break-words"><strong>{{ review.target_title }}</strong>{% if review.episodes %} · {{ review.episodes | join(', ') }}{% endif %}</p>
+    {% if review.episodes %}
+    <p>The episode list includes all episodes linked to the grab, including any already imported.</p>
+    {% endif %}
+  </div>
+  {% if (review.movie or review.pack) and confirmation %}
+  <form method="post" action="{{ url_for('replace_release', provider=provider, queue_id=queue_id).path }}" class="space-y-3">
+    <input type="hidden" name="snapshot" value="{{ snapshot }}">
+    <input type="hidden" name="confirmation" value="{{ confirmation }}">
+    {% if review.pack %}
+    <p class="text-sm text-slate-300">Sonarr will blocklist the release and search for affected episodes that still have no file.</p>
+    {% else %}
+    <p class="text-sm text-slate-300">Radarr will blocklist the release and search for the movie if it has no file.</p>
+    {% endif %}
+    <button type="submit" class="rounded-md bg-rose-800 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">Confirm replacement</button>
+  </form>
+  {% endif %}
+  {% endif %}
+  <a class="inline-block text-sm font-medium text-sky-300 underline hover:text-sky-200" href="{{ url_for('downloads_page').path }}">Back to Import Issues</a>
+</section>
+{% endblock %}

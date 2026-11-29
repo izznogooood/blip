@@ -43,6 +43,22 @@ class CacheService:
             self._session.delete(entry)
             self._session.commit()
 
+    def get_or_fetch(
+        self,
+        key: str,
+        fetch: Callable[[], dict],
+        ttl: int,
+        *,
+        force_refresh: bool = False,
+    ) -> dict:
+        if not force_refresh:
+            cached = self.get(key)
+            if cached is not None:
+                return cached
+        payload = fetch()
+        self.set(key, payload, ttl)
+        return payload
+
     def set(self, key: str, value: dict, ttl: int) -> None:
         """Store ``value`` under ``key``, expiring ``ttl`` seconds from now."""
         expires_at = self._clock() + ttl

@@ -1,0 +1,694 @@
+from collections.abc import Callable, Iterator
+from copy import deepcopy
+from json import loads
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.clients.sonarr_client import SonarrClient
+from app.clients.tmdb_client import TMDBClient
+from app.core.database import Base
+from app.main import app
+from app.services.cache_service import CacheService
+from app.services.movie_service import MovieService
+from app.services.series_service import SeriesService
+from app.web.series_routes import get_series_service
+
+_HX = {"HX-Request": "true"}
+_FAKE_KEY = "test-tmdb-key"
+_SONARR_KEY = "test-sonarr-key"
+_SONARR_PROFILES = [{"id": 7, "name": "HD"}, {"id": 8, "name": "Ultra HD"}]
+
+
+@pytest.fixture
+def cache() -> Iterator[CacheService]:
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        yield CacheService(session)
+    engine.dispose()
+
+
+@pytest.fixture
+def browse(cache: CacheService) -> Iterator[Callable]:
+    def make_client(
+        handler: Callable[[httpx.Request], httpx.Response],
+        sonarr_handler: Callable[[httpx.Request], httpx.Response] | None = None,
+        *,
+        root_folder: str | None = "/tv",
+        quality_profile_id: int | None = 7,
+    ) -> TestClient:
+        tmdb = TMDBClient(_FAKE_KEY, transport=httpx.MockTransport(handler))
+        sonarr = None
+        if sonarr_handler is not None:
+            sonarr = SonarrClient(
+                "http://sonarr.test", _SONARR_KEY, transport=httpx.MockTransport(sonarr_handler)
+            )
+        app.dependency_overrides[get_series_service] = lambda: SeriesService(
+            tmdb, cache=cache, sonarr=sonarr, root_folder=root_folder,
+            quality_profile_id=quality_profile_id,
+        )
+        return TestClient(app)
+
+    yield make_client
+    app.dependency_overrides.pop(get_series_service, None)
+
+
+def test_browse_two_pages_and_return_link(browse: Callable) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/3/tv/popular"
+        page = int(request.url.params["page"])
+        requests.append(page)
+        shows = {
+            1: {"id": 42, "name": "First Show", "first_air_date": "2024-05-12",
+                "poster_path": "/first.jpg", "vote_average": 8.24},
+            2: {"id": 43, "original_name": "Second Show"},
+        }
+        return httpx.Response(200, json={"page": page, "total_pages": 2, "results": [shows[page]]})
+
+    client = browse(handler)
+    first = client.get("/series")
+    assert first.status_code == 200
+    assert "Popular Series" in first.text
+    assert 'id="series-card-42"' in first.text
+    assert "First Show" in first.text
+    assert "2024" in first.text
+    assert "8.2" in first.text
+    assert "https://image.tmdb.org/t/p/w500/first.jpg" in first.text
+    assert first.text.count('href="/series" aria-current="page"') == 2
+    assert first.text.count("Movies") == 2
+    assert 'href="/series?page=2"' in first.text
+    assert 'hx-get="/series?page=2"' in first.text
+    assert 'hx-target="#series-pagination"' in first.text
+    assert _FAKE_KEY not in first.text
+
+    second = client.get("/series?page=2", headers=_HX)
+    assert second.status_code == 200
+    assert "HX-Request" in second.headers["vary"]
+    assert "Second Show" in second.text
+    assert "No poster" in second.text
+    assert "First Show" not in second.text
+    assert "Load More" not in second.text
+    assert "<html" not in second.text
+
+    direct = client.get("/series?page=2")
+    assert "Popular Series" in direct.text
+    assert "Second Show" in direct.text
+    assert requests == [1, 2]
+
+
+def test_empty_series(browse: Callable) -> None:
+    client = browse(lambda request: httpx.Response(200, json={"results": [], "total_pages": 0}))
+    response = client.get("/series")
+    assert "No series to show." in response.text
+    assert "Load More" not in response.text
+
+
+def test_live_series_search_replaces_grid_and_can_clear(browse: Callable) -> None:
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/tv/popular":
+            show = {"id": 42, "name": "Popular Show"}
+        else:
+            assert request.url.path == "/3/search/tv"
+            assert request.url.params["query"] == "North & South"
+            show = {"id": 43, "name": "North & South"}
+        return httpx.Response(200, json={"results": [show], "total_pages": 1})
+
+    client = browse(tmdb)
+    page = client.get("/series")
+    assert 'hx-target="#series-discovery"' in page.text
+    assert 'hx-indicator="#series-loading"' in page.text
+    assert 'id="series-loading" role="status"' in page.text
+    assert "htmx-indicator fixed inset-0" in page.text
+    assert 'id="series-popular-button" type="submit"' in page.text
+    assert 'aria-pressed="true"' in page.text
+
+    search = client.get("/series", params={"query": "North & South"}, headers=_HX)
+    assert search.status_code == 200
+    assert search.headers["HX-Replace-Url"] == "/series?query=North+%26+South"
+    assert "Series Search" in search.text
+    assert 'id="series-card-43"' in search.text
+    assert 'id="series-search-form"' not in search.text
+    assert 'id="series-loading"' not in search.text
+    assert "<html" not in search.text
+
+    cleared = client.get("/series", headers=_HX)
+    assert cleared.headers["HX-Replace-Url"] == "/series"
+    assert "Series Search" not in cleared.text
+    assert 'id="series-card-42"' in cleared.text
+
+    restored = client.get(
+        "/series", params={"query": "North & South"},
+        headers={**_HX, "HX-History-Restore-Request": "true"},
+    )
+    assert "<html" in restored.text
+    assert 'value="North &amp; South"' in restored.text
+    assert 'aria-pressed="false"' in restored.text
+    assert "HX-Replace-Url" not in restored.headers
+
+
+def test_unavailable_series_and_retry(browse: Callable, caplog: pytest.LogCaptureFixture) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"page": 2, "total_pages": 2, "results": [{"id": 7, "name": "Recovered"}]})
+
+    client = browse(handler)
+    first = client.get("/series")
+    assert first.status_code == 200
+    assert "Popular series are temporarily unavailable." in first.text
+    second = client.get("/series?page=2", headers=_HX)
+    assert second.status_code == 200
+    assert "Popular series are temporarily unavailable." in second.text
+    assert 'hx-get="/series?page=2"' in second.text
+    assert "Retry" in second.text
+    assert "<html" not in second.text
+    assert _FAKE_KEY not in first.text + second.text + caplog.text
+    assert "Recovered" in client.get("/series?page=2", headers=_HX).text
+
+
+def test_series_without_tmdb_key() -> None:
+    app.dependency_overrides[get_series_service] = lambda: None
+    try:
+        response = TestClient(app).get("/series")
+    finally:
+        app.dependency_overrides.pop(get_series_service)
+    assert response.status_code == 200
+    assert "TMDB API key is not configured." in response.text
+
+
+def test_movie_and_series_cache_entries_with_same_tmdb_id(cache: CacheService) -> None:
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        paths.append(path)
+        if path == "/3/movie/42":
+            return httpx.Response(200, json={"id": 42, "title": "Movie 42"})
+        assert path == "/3/tv/popular"
+        return httpx.Response(200, json={"results": [{"id": 42, "name": "Show 42"}]})
+
+    tmdb = TMDBClient(_FAKE_KEY, transport=httpx.MockTransport(handler))
+    movies = MovieService(tmdb, cache=cache)
+    series = SeriesService(tmdb, cache=cache)
+    for _ in range(2):
+        assert movies.details(42).title == "Movie 42"
+        show = series.popular().series[0]
+        assert (show.id, show.title) == (42, "Show 42")
+    assert paths == ["/3/movie/42", "/3/tv/popular"]
+    assert cache.get("tmdb:movie:detail:42")["title"] == "Movie 42"
+    assert cache.get("tmdb:tv:list:popular:1")["results"][0]["name"] == "Show 42"
+
+
+def test_search_remakes_match_only_by_tvdb_id(browse: Callable, caplog: pytest.LogCaptureFixture) -> None:
+    title = "North & South"
+    original = {"id": 42, "name": title, "first_air_date": "1985-11-03"}
+    remake = {"id": 43, "name": title, "first_air_date": "2004-11-14"}
+    sonarr_requests = []
+
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        match request.url.path:
+            case "/3/search/tv":
+                assert request.url.params["query"] == title
+                page = int(request.url.params["page"])
+                return httpx.Response(200, json={
+                    "page": page, "total_pages": 2, "results": [original if page == 1 else remake],
+                })
+            case "/3/tv/42":
+                return httpx.Response(200, json={
+                    **original, "overview": "The original synopsis.",
+                    "seasons": [
+                        {"season_number": 1, "name": "Book One", "episode_count": 6},
+                        {"season_number": 0, "name": "Specials", "episode_count": 1},
+                    ],
+                })
+            case "/3/tv/43":
+                return httpx.Response(200, json={**remake, "overview": "The remake synopsis."})
+            case "/3/tv/42/external_ids":
+                return httpx.Response(200, json={"tvdb_id": 100})
+            case "/3/tv/43/external_ids":
+                return httpx.Response(200, json={"tvdb_id": 200})
+        pytest.fail(f"Unexpected TMDB endpoint {request.url.path}")
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        assert request.headers["X-Api-Key"] == _SONARR_KEY
+        sonarr_requests.append((request.url.path, dict(request.url.params)))
+        # Even if the library endpoint returns the original for both queries,
+        # the remake must fall through to its own exact lookup.
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[{"id": 5, "title": title, "tvdbId": 100}])
+        if request.url.path == "/api/v3/qualityprofile":
+            return httpx.Response(200, json=_SONARR_PROFILES)
+        assert request.url.path == "/api/v3/series/lookup"
+        return httpx.Response(200, json=[{"title": title, "tvdbId": 100}, {"tvdbId": 200}])
+
+    client = browse(tmdb, sonarr)
+    first = client.get("/series", params={"query": f"  {title}  "})
+    assert first.status_code == 200
+    assert "Series Search" in first.text
+    assert "1985" in first.text
+    assert 'href="/series/42?query=North%20%26%20South"' in first.text
+    assert 'hx-get="/series?page=2&amp;query=North%20%26%20South"' in first.text
+    next_page = client.get("/series", params={"query": title, "page": 2}, headers=_HX)
+    assert "2004" in next_page.text
+    assert 'href="/series/43?query=North%20%26%20South"' in next_page.text
+    assert "<html" not in next_page.text
+    assert not sonarr_requests
+
+    original_page = client.get("/series/42", params={"query": title})
+    assert original_page.status_code == 200
+    assert "(1985)" in original_page.text
+    assert "The original synopsis." in original_page.text
+    assert "In your Sonarr library" in original_page.text
+    assert original_page.text.index("Book One") < original_page.text.index("Specials")
+    assert "1 episode</span>" in original_page.text
+    assert "6 episodes</span>" in original_page.text
+    assert 'href="/series?query=North%20%26%20South"' in original_page.text
+
+    remake_page = client.get("/series/43", params={"query": title})
+    assert remake_page.status_code == 200
+    assert "(2004)" in remake_page.text
+    assert "The remake synopsis." in remake_page.text
+    assert "Found in Sonarr and available to add" in remake_page.text
+    assert "In your Sonarr library" not in remake_page.text
+    assert sonarr_requests == [
+        ("/api/v3/series", {"tvdbId": "100"}),
+        ("/api/v3/series", {"tvdbId": "200"}),
+        ("/api/v3/series/lookup", {"term": "tvdb:200"}),
+        ("/api/v3/qualityprofile", {}),
+    ]
+    for key in (_FAKE_KEY, _SONARR_KEY):
+        assert key not in first.text + next_page.text + original_page.text + remake_page.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("tvdb_id", "sonarr_result", "expected"),
+    [
+        (None, "unused", "TMDB has no TVDB ID for this series"),
+        (200, "wrong_id", "Sonarr has no matching series for this TVDB ID."),
+        (200, "offline", "Library status is unknown."),
+        (200, "unconfigured", "Connect Sonarr in Settings to check library status."),
+        (200, "mapping_unavailable", "TVDB mapping is temporarily unavailable"),
+    ],
+)
+def test_series_detail_with_unresolved_library_status(
+    browse: Callable, caplog: pytest.LogCaptureFixture, tvdb_id: int | None,
+    sonarr_result: str, expected: str,
+) -> None:
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/tv/43":
+            return httpx.Response(200, json={"id": 43, "name": "A Series", "overview": "The synopsis."})
+        assert request.url.path == "/3/tv/43/external_ids"
+        if sonarr_result == "mapping_unavailable":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"tvdb_id": tvdb_id})
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        assert sonarr_result in {"offline", "wrong_id"}
+        if sonarr_result == "offline":
+            raise httpx.ConnectError(f"Unavailable {_SONARR_KEY}", request=request)
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[])
+        assert request.url.path == "/api/v3/series/lookup"
+        assert request.url.params["term"] == "tvdb:200"
+        return httpx.Response(200, json=[{"title": "A Series", "tvdbId": 400}])
+
+    client = browse(tmdb, None if sonarr_result == "unconfigured" else sonarr)
+    response = client.get("/series/43")
+    assert response.status_code == 200
+    assert "The synopsis." in response.text
+    assert expected in response.text
+    assert _SONARR_KEY not in response.text + caplog.text
+    assert _FAKE_KEY not in response.text + caplog.text
+
+
+def _season_tmdb(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/3/tv/43/external_ids":
+        return httpx.Response(200, json={"tvdb_id": 200})
+    assert request.url.path == "/3/tv/43"
+    return httpx.Response(200, json={
+        "id": 43, "name": "A Series",
+        "seasons": [
+            {"season_number": 0, "name": "Specials"},
+            {"season_number": 1},
+            {"season_number": 4, "air_date": "2025-07-15"},
+        ],
+    })
+
+
+@pytest.mark.parametrize(
+    ("action", "future", "selected", "default_profile_id", "profile_id"),
+    [
+        ("add", False, [4], 7, None),
+        ("search", False, [4], 7, None),
+        ("search", True, [4], 7, 8),
+        ("add", True, [], None, 8),
+    ],
+)
+def test_add_series_seasons(
+    browse: Callable, action: str, future: bool, selected: list[int],
+    default_profile_id: int | None, profile_id: int | None,
+) -> None:
+    calls = []
+    library = []
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        assert request.headers["X-Api-Key"] == _SONARR_KEY
+        calls.append(request.method + " " + request.url.path)
+        if request.method == "POST":
+            assert request.url.path == "/api/v3/series"
+            payload = loads(request.content)
+            assert payload == {
+                "tvdbId": 200, "title": "Exact Show", "rootFolderPath": "/tv",
+                "qualityProfileId": profile_id or default_profile_id, "seasonFolder": True, "monitored": True,
+                "monitorNewItems": "all" if future else "none",
+                "seasons": [
+                    {"seasonNumber": 0, "monitored": False},
+                    {"seasonNumber": 1, "monitored": False},
+                    {"seasonNumber": 4, "monitored": bool(selected)},
+                ],
+                "addOptions": {"monitor": "skip", "searchForMissingEpisodes": action == "search"},
+            }
+            library.append({"id": 9, **payload})
+            return httpx.Response(201, headers={"Location": "/api/v3/series/9"})
+        if request.url.path == "/api/v3/series":
+            assert request.url.params["tvdbId"] == "200"
+            return httpx.Response(200, json=library)
+        if request.url.path == "/api/v3/episode":
+            assert dict(request.url.params) == {"seriesId": "9"}
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/v3/qualityprofile":
+            return httpx.Response(200, json=_SONARR_PROFILES)
+        assert request.url.path == "/api/v3/series/lookup"
+        assert request.url.params["term"] == "tvdb:200"
+        exact = {
+            "tvdbId": 200, "title": "Exact Show",
+            "seasons": [{"seasonNumber": number, "monitored": True} for number in (1, 0, 4)],
+        }
+        return httpx.Response(200, json=[{"tvdbId": 100, "title": "Wrong Show"}, exact])
+
+    client = browse(_season_tmdb, sonarr, quality_profile_id=default_profile_id)
+    detail = client.get("/series/43?query=exact")
+    assert detail.text.index("Season 4") < detail.text.index("Season 1") < detail.text.index("Specials")
+    assert "(2025)" in detail.text
+    assert 'name="seasons" value="4" />' in detail.text
+    assert 'name="future" value="true" />' in detail.text
+    assert ">Add</button>" in detail.text and ">Add + Search</button>" in detail.text
+    assert '<option value="8">Ultra HD</option>' in detail.text
+    if default_profile_id is None:
+        assert '<option value="" disabled selected>Choose a TV quality profile</option>' in detail.text
+    else:
+        assert '<option value="7" selected>HD (default)</option>' in detail.text
+
+    form = {"seasons": selected, "future": str(future), "action": action}
+    if profile_id is not None:
+        form["quality_profile_id"] = str(profile_id)
+    result = client.post("/series/43/add?query=exact", data=form, follow_redirects=False)
+    assert result.status_code == 303
+    assert result.headers["location"] == "/series/43?query=exact"
+    saved = client.get(result.headers["location"])
+    assert "In your Sonarr library" in saved.text
+    assert 'name="seasons"' not in saved.text
+    assert 'name="quality_profile_id"' not in saved.text
+    assert [season["seasonNumber"] for season in library[0]["seasons"] if season["monitored"]] == selected
+
+    duplicate = client.post("/series/43/add?query=exact", data=form, follow_redirects=False)
+    assert duplicate.status_code == 303
+    assert calls == [
+        "GET /api/v3/series", "GET /api/v3/series/lookup", "GET /api/v3/qualityprofile",
+        "GET /api/v3/series", "GET /api/v3/series/lookup", "POST /api/v3/series",
+        "GET /api/v3/series", "GET /api/v3/episode", "GET /api/v3/series",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("root_folder", "lookup_seasons", "post_status", "status", "error"),
+    [
+        (None, [4], 201, 400, "Set a Sonarr root folder"),
+        ("/tv", [1], 201, 400, "Sonarr does not list all the requested seasons"),
+        ("/tv", [4], 400, 502, "Could not add this series"),
+        ("/tv", [4], 503, 502, "Could not add this series"),
+        ("/tv", [4], 409, 303, ""),
+    ],
+)
+def test_add_series_preserves_choices_on_error(
+    browse: Callable, caplog: pytest.LogCaptureFixture,
+    root_folder: str | None, lookup_seasons: list[int], post_status: int, status: int, error: str,
+) -> None:
+    posted = False
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        nonlocal posted
+        if request.method == "POST":
+            assert not posted
+            posted = True
+            assert loads(request.content)["qualityProfileId"] == 8
+            return httpx.Response(post_status, json={"message": _SONARR_KEY})
+        if request.url.path == "/api/v3/series":
+            if posted and post_status == 503:
+                return httpx.Response(503)
+            return httpx.Response(200, json=[{"tvdbId": 200}] if posted and post_status == 409 else [])
+        if request.url.path == "/api/v3/qualityprofile":
+            if post_status == 503:
+                raise httpx.ConnectError(f"Unavailable {_SONARR_KEY}", request=request)
+            return httpx.Response(200, json=_SONARR_PROFILES)
+        return httpx.Response(200, json=[{
+            "tvdbId": 200, "title": "Exact Show",
+            "seasons": [{"seasonNumber": number} for number in lookup_seasons],
+        }])
+
+    client = browse(_season_tmdb, sonarr, root_folder=root_folder)
+    result = client.post(
+        "/series/43/add",
+        data={"seasons": [4], "future": "true", "action": "search", "quality_profile_id": "8"},
+        follow_redirects=False,
+    )
+    assert result.status_code == status
+    assert posted == (post_status != 201)
+    if error:
+        assert error in result.text
+        assert 'name="seasons" value="4" checked' in result.text
+        assert 'name="future" value="true" checked' in result.text
+        if post_status == 503:
+            assert '<option value="8" selected>Profile #8</option>' in result.text
+            assert "Could not load TV quality profiles from Sonarr." in result.text
+        else:
+            assert '<option value="8" selected>Ultra HD</option>' in result.text
+        assert _SONARR_KEY not in result.text + caplog.text
+
+
+@pytest.fixture
+def library_show() -> dict:
+    return {
+        "id": 9, "tvdbId": 200, "path": "/tv/Exact Show", "qualityProfileId": 8,
+        "tags": [3], "monitored": True, "monitorNewItems": "none",
+        "seasons": [
+            {"seasonNumber": 0, "monitored": False, "statistics": {"episodeFileCount": 0}},
+            {"seasonNumber": 1, "monitored": True, "statistics": {"episodeFileCount": 3}},
+            {"seasonNumber": 4, "monitored": False, "statistics": {"episodeFileCount": 1, "sizeOnDisk": 2048}},
+            {"seasonNumber": 5, "monitored": True, "statistics": {"episodeFileCount": 0}},
+        ],
+    }
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_series_detail_episode_counts(
+    browse: Callable, library_show: dict, status: int, caplog: pytest.LogCaptureFixture,
+) -> None:
+    episode_requests = []
+    episodes = [
+        {
+            "id": number, "seriesId": 9, "seasonNumber": 4, "monitored": True,
+            "hasFile": number <= 7, "episodeFileId": 101 if number <= 7 else 0,
+            "airDateUtc": "2000-01-01T00:00:00Z" if number <= 7 else "2999-01-01T00:00:00Z",
+        }
+        for number in range(1, 11)
+    ]
+    episodes.extend([
+        {**episodes[0], "id": 11, "seasonNumber": 1, "hasFile": False},
+        {**episodes[0], "id": 12, "seasonNumber": 1, "monitored": False, "hasFile": False, "episodeFileId": 0},
+        {**episodes[0], "id": 13, "seriesId": 8},
+    ])
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[library_show])
+        assert request.url.path == "/api/v3/episode"
+        episode_requests.append(dict(request.url.params))
+        body = episodes if status == 200 else {"message": _SONARR_KEY}
+        return httpx.Response(status, json=body)
+
+    library_show["monitored"] = False
+    client = browse(_season_tmdb, sonarr)
+    response = client.get("/series/43")
+    assert response.status_code == 200
+    assert episode_requests == [{"seriesId": "9"}]
+    assert "Series monitoring is paused in Sonarr." in response.text
+    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text
+    assert 'aria-label="Search Season 4 for missing episodes"' in response.text
+    if status == 200:
+        assert "10/10 episodes monitored" in response.text
+        assert "7/10 episodes on disk" in response.text
+        assert "1/2 episodes monitored" in response.text
+        assert "1/2 episodes on disk" in response.text
+        assert "No episodes listed in Sonarr" in response.text
+    else:
+        assert "Episode counts unavailable" in response.text
+        assert "No episodes listed in Sonarr" not in response.text
+        assert _SONARR_KEY not in response.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("action", "season_number"), [
+        ("monitor", 4), ("unmonitor", 0), ("monitor-future", None), ("unmonitor-future", None),
+    ],
+)
+def test_save_series_monitoring_merges_fresh_sonarr_settings(
+    browse: Callable, library_show: dict, action: str, season_number: int | None,
+) -> None:
+    if action == "unmonitor-future":
+        library_show["monitorNewItems"] = "all"
+    if season_number == 0:
+        library_show["seasons"][0]["monitored"] = True
+    opened_show = deepcopy(library_show)
+    puts = []
+    calls = []
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/api/v3/episode":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/v3/series":
+            assert request.url.params["tvdbId"] == "200"
+            summary = library_show if puts else opened_show
+            return httpx.Response(200, json=[{"id": 8, "tvdbId": 100}, summary])
+        assert request.url.path == "/api/v3/series/9"
+        if request.method == "PUT":
+            assert calls[-2] == ("GET", "/api/v3/series/9")
+            assert request.url.params["moveFiles"] == "false"
+            payload = loads(request.content)
+            puts.append(payload)
+            library_show.update(payload)
+            return httpx.Response(202)
+        assert request.method == "GET"
+        return httpx.Response(200, json=library_show)
+
+    client = browse(_season_tmdb, sonarr, root_folder=None, quality_profile_id=None)
+    opened = client.get("/series/43?query=exact")
+    initial_future = "monitored" if action == "unmonitor-future" else "unmonitored"
+    assert f"Future seasons {initial_future}" in opened.text
+    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in opened.text
+    assert ">Unmonitored</button>" in opened.text
+    assert 'aria-label="Search Season 5 for missing episodes"' in opened.text
+    assert 'aria-label="Monitor Season 1" aria-pressed="true"' in opened.text
+
+    # Changes in Sonarr after Blip rendered the page. The list response is still stale.
+    library_show["path"] = "/other/Exact Show"
+    library_show["qualityProfileId"] = 11
+    library_show["tags"] = [7]
+    library_show["seasons"][1]["monitored"] = False
+    library_show["seasons"][0]["monitored"] = True
+    if season_number is not None:
+        library_show["monitorNewItems"] = "all"
+    expected = deepcopy(library_show)
+    if season_number is None:
+        expected["monitorNewItems"] = "all" if action == "monitor-future" else "none"
+    else:
+        season = next(season for season in expected["seasons"] if season["seasonNumber"] == season_number)
+        season["monitored"] = action == "monitor"
+
+    form = {"action": action}
+    if season_number is not None:
+        form["season_number"] = str(season_number)
+    response = client.post("/series/43/manage?query=exact", data=form, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/series/43?query=exact&result=saved"
+    assert puts == [expected]
+
+    reopened = client.get(response.headers["location"])
+    assert "Monitoring preferences saved." in reopened.text
+    saved_future = "monitored" if expected["monitorNewItems"] == "all" else "unmonitored"
+    assert f"Future seasons {saved_future}" in reopened.text
+    assert 'aria-label="Monitor Season 1" aria-pressed="false"' in reopened.text
+    if season_number == 4:
+        assert 'aria-label="Monitor Season 4" aria-pressed="true"' in reopened.text
+        assert ">Monitored</button>" in reopened.text
+    if season_number == 0:
+        assert 'aria-label="Monitor Specials" aria-pressed="false"' in reopened.text
+    assert client.post("/series/43/manage", data=form, follow_redirects=False).status_code == 303
+    assert len(puts) == 1
+
+
+def test_failed_monitoring_save_shows_actual_flags(
+    browse: Callable, library_show: dict, caplog: pytest.LogCaptureFixture,
+) -> None:
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/episode":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[library_show])
+        assert request.url.path == "/api/v3/series/9"
+        if request.method == "PUT":
+            assert loads(request.content)["seasons"][2]["monitored"] is True
+            return httpx.Response(503, json={"message": _SONARR_KEY})
+        return httpx.Response(200, json=library_show)
+
+    client = browse(_season_tmdb, sonarr)
+    response = client.post("/series/43/manage", data={"action": "monitor", "season_number": 4})
+    assert response.status_code == 502
+    assert "Could not save monitoring preferences in Sonarr" in response.text
+    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text
+    assert "Monitoring preferences saved." not in response.text
+    assert _SONARR_KEY not in response.text + caplog.text
+
+
+@pytest.mark.parametrize("has_missing", [True, False])
+def test_season_search_only_sends_missing_aired_episode_ids(
+    browse: Callable, library_show: dict, has_missing: bool,
+) -> None:
+    posts = []
+    episode = {"seriesId": 9, "seasonNumber": 4, "hasFile": False, "airDateUtc": "2000-04-01T12:00:00Z"}
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[library_show])
+        if request.url.path == "/api/v3/series/9":
+            assert request.method == "GET"
+            return httpx.Response(200, json=library_show)
+        if request.url.path == "/api/v3/episode":
+            if "seasonNumber" not in request.url.params:
+                return httpx.Response(200, json=[])
+            assert dict(request.url.params) == {"seriesId": "9", "seasonNumber": "4"}
+            return httpx.Response(200, json=[
+                {**episode, "id": 1, "hasFile": True},
+                {**episode, "id": 2, "episodeFileId": 102},
+                {**episode, "id": 3, "airDateUtc": "2999-01-01T00:00:00Z"},
+                {**episode, "id": 4, "airDateUtc": None},
+                {**episode, "id": 5, "seasonNumber": 1},
+                {**episode, "id": 6, "seriesId": 8},
+                {**episode, "id": 7, "hasFile": not has_missing, "monitored": False},
+            ])
+        assert request.method == "POST" and request.url.path == "/api/v3/command"
+        posts.append(loads(request.content))
+        return httpx.Response(201)
+
+    client = browse(_season_tmdb, sonarr)
+    response = client.post("/series/43/manage", data={"action": "search", "season_number": 4})
+    assert response.status_code == 200
+    if has_missing:
+        assert posts == [{"name": "EpisodeSearch", "episodeIds": [7]}]
+        assert "Search queued in Sonarr." in response.text
+    else:
+        assert posts == []
+        assert "There are no missing aired episodes in this season." in response.text
+    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text

@@ -45,6 +45,18 @@ class TMDBClient:
             "/movie/top_rated", {"page": page, "region": self._region}
         )
 
+    def popular_series(self, page: int = 1) -> dict:
+        return self._get("/tv/popular", {"page": page})
+
+    def search_series(self, query: str, page: int = 1) -> dict:
+        return self._get("/search/tv", {"query": query, "page": page, "include_adult": "false"})
+
+    def series_details(self, series_id: int) -> dict:
+        return self._get(f"/tv/{series_id}", {})
+
+    def series_external_ids(self, series_id: int) -> dict:
+        return self._get(f"/tv/{series_id}/external_ids", {})
+
     def movie_details(self, movie_id: int) -> dict:
         """Return the TMDB details payload for ``movie_id``.
 

@@ -1,9 +1,7 @@
 from pydantic import BaseModel
 
 from app.schemas.radarr import RadarrStatus
-
-# Poster image base URL. w500 is a good balance of quality and size for cards.
-TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500"
+from app.schemas.tmdb import normalize_rating, parse_year, poster_url
 
 
 class Movie(BaseModel):
@@ -30,15 +28,12 @@ class Movie(BaseModel):
         Tolerant of missing/partial fields so that incomplete TMDB entries do
         not break rendering.
         """
-        poster_path = data.get("poster_path")
         return cls(
             id=data["id"],
             title=data.get("title") or data.get("original_title") or "Untitled",
-            year=_parse_year(data.get("release_date")),
-            rating=_normalize_rating(data.get("vote_average")),
-            poster_url=(
-                f"{TMDB_IMAGE_BASE_URL}{poster_path}" if poster_path else None
-            ),
+            year=parse_year(data.get("release_date")),
+            rating=normalize_rating(data.get("vote_average")),
+            poster_url=poster_url(data.get("poster_path")),
             overview=data.get("overview") or "",
         )
 
@@ -58,17 +53,14 @@ class MovieDetail(BaseModel):
     @classmethod
     def from_tmdb(cls, data: dict) -> "MovieDetail":
         """Map a TMDB ``/movie/{id}?append_to_response=videos`` payload."""
-        poster_path = data.get("poster_path")
         release_date = data.get("release_date") or None
         youtube_key = _trailer_key(data.get("videos"))
         return cls(
             id=data["id"],
             title=data.get("title") or data.get("original_title") or "Untitled",
-            year=_parse_year(release_date),
-            rating=_normalize_rating(data.get("vote_average")),
-            poster_url=(
-                f"{TMDB_IMAGE_BASE_URL}{poster_path}" if poster_path else None
-            ),
+            year=parse_year(release_date),
+            rating=normalize_rating(data.get("vote_average")),
+            poster_url=poster_url(data.get("poster_path")),
             overview=data.get("overview") or "",
             release_date=release_date,
             trailer_url=(
@@ -132,21 +124,3 @@ class Genre(BaseModel):
     @classmethod
     def from_tmdb(cls, data: dict) -> "Genre":
         return cls(id=data["id"], name=data.get("name", ""))
-
-
-def _parse_year(release_date: str | None) -> int | None:
-    """Extract the year from a TMDB ``YYYY-MM-DD`` release date."""
-    if not release_date:
-        return None
-    head = release_date.split("-", 1)[0]
-    try:
-        return int(head)
-    except ValueError:
-        return None
-
-
-def _normalize_rating(vote_average: float | int | None) -> float | None:
-    """Round the TMDB rating to one decimal; treat 0/None as no rating."""
-    if not vote_average:
-        return None
-    return round(float(vote_average), 1)

@@ -1,0 +1,71 @@
+from typing import Literal
+
+from pydantic import BaseModel
+
+from app.schemas.tmdb import normalize_rating, parse_year, poster_url
+
+
+class Series(BaseModel):
+    id: int
+    title: str
+    year: int | None = None
+    rating: float | None = None
+    poster_url: str | None = None
+
+    @classmethod
+    def from_tmdb(cls, data: dict) -> "Series":
+        return cls(
+            id=data["id"],
+            title=data.get("name") or data.get("original_name") or "Untitled",
+            year=parse_year(data.get("first_air_date")),
+            rating=normalize_rating(data.get("vote_average")),
+            poster_url=poster_url(data.get("poster_path")),
+        )
+
+
+class SeriesPage(BaseModel):
+    series: list[Series]
+    page: int
+    total_pages: int
+
+    @property
+    def has_more(self) -> bool:
+        return self.page < self.total_pages
+
+    @classmethod
+    def from_tmdb(cls, payload: dict, *, page: int) -> "SeriesPage":
+        return cls(
+            series=[Series.from_tmdb(item) for item in (payload.get("results") or [])],
+            page=payload.get("page") or page,
+            total_pages=payload.get("total_pages") or 0,
+        )
+
+
+class EpisodeCounts(BaseModel):
+    total: int
+    monitored: int | None
+    on_disk: int
+
+
+class SeriesSeason(BaseModel):
+    number: int
+    name: str
+    year: int | None = None
+    episode_count: int | None = None
+    monitored: bool | None = None
+    sonarr_counts: EpisodeCounts | None = None
+
+
+LibraryStatus = Literal[
+    "in_library", "matched", "no_match", "no_mapping", "mapping_unavailable",
+    "sonarr_unavailable", "sonarr_unconfigured",
+]
+
+
+class SeriesDetail(BaseModel):
+    series: Series
+    overview: str
+    seasons: list[SeriesSeason]
+    library_status: LibraryStatus
+    sonarr_monitored: bool | None = None
+    monitor_new_items: str | None = None

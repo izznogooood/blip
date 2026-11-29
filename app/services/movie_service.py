@@ -78,7 +78,7 @@ class MovieService:
         Cached for 24 hours since the genre taxonomy rarely changes.
         """
         payload = self._cached(
-            "tmdb:genres",
+            "tmdb:movie:genres",
             lambda: self._client.genres(),
             force_refresh,
             ttl=DETAILS_CACHE_TTL,
@@ -96,7 +96,7 @@ class MovieService:
         self, genre_id: int, page: int = 1, *, sort_by_rating: bool = False, force_refresh: bool = False
     ) -> MoviePage:
         """Fetch one page of movies for ``genre_id`` released in the last 180 days."""
-        cache_key = f"tmdb:genre:{genre_id}:{page}:{'rating' if sort_by_rating else 'date'}"
+        cache_key = f"tmdb:movie:genre:{genre_id}:{page}:{'rating' if sort_by_rating else 'date'}"
         payload = self._cached(
             cache_key,
             lambda: self._client.discover(
@@ -115,7 +115,7 @@ class MovieService:
         repeated searches don't re-hit TMDB.
         """
         normalized = query.strip()
-        cache_key = f"tmdb:search:{normalized.lower()}:{page}"
+        cache_key = f"tmdb:movie:search:{normalized.lower()}:{page}"
         payload = self._cached(
             cache_key,
             lambda: self._client.search(normalized, page=page),
@@ -126,10 +126,10 @@ class MovieService:
     def details(self, movie_id: int, *, force_refresh: bool = False) -> MovieDetail:
         """Fetch a movie's details (overview, trailer) for the synopsis modal.
 
-        Cached for 24 hours (PRD §13) under a ``tmdb:detail:{id}`` key.
+        Cached for 24 hours (PRD §13) under a ``tmdb:movie:detail:{id}`` key.
         """
         payload = self._cached(
-            f"tmdb:detail:{movie_id}",
+            f"tmdb:movie:detail:{movie_id}",
             lambda: self._client.movie_details(movie_id),
             force_refresh,
             ttl=DETAILS_CACHE_TTL,
@@ -154,7 +154,7 @@ class MovieService:
             fetch = lambda: self._client.top_rated(page=page)
         else:
             raise UnknownListError(list_id)
-        return self._cached(f"tmdb:list:{list_id}:{page}", fetch, force_refresh)
+        return self._cached(f"tmdb:movie:list:{list_id}:{page}", fetch, force_refresh)
 
     def _cached(
         self,
@@ -165,14 +165,9 @@ class MovieService:
         ttl: int = LIST_CACHE_TTL,
     ) -> dict:
         """Return ``fetch()``'s result, reading/writing the cache if present."""
-        if self._cache is not None and not force_refresh:
-            cached = self._cache.get(key)
-            if cached is not None:
-                return cached
-        payload = fetch()
-        if self._cache is not None:
-            self._cache.set(key, payload, ttl)
-        return payload
+        if self._cache is None:
+            return fetch()
+        return self._cache.get_or_fetch(key, fetch, ttl, force_refresh=force_refresh)
 
     @staticmethod
     def _new_at_home_params() -> dict:

@@ -28,6 +28,48 @@ class RadarrClient:
         """Return all movies currently in the Radarr library."""
         return self._get("/api/v3/movie")
 
+    def movie(self, movie_id: int) -> object:
+        return self._get(f"/api/v3/movie/{movie_id}")
+
+    @property
+    def instance_url(self) -> str:
+        return self._base_url
+
+    def remove_release(self, queue_id: int) -> None:
+        with self._client() as client:
+            response = client.delete(
+                f"/api/v3/queue/{queue_id}",
+                params={"removeFromClient": True, "blocklist": True, "skipRedownload": True},
+            )
+            response.raise_for_status()
+            if response.status_code not in {200, 204}:
+                raise ValueError("Radarr did not acknowledge queue removal")
+
+    def grab_history_page(self, download_id: str, page: int) -> object:
+        with self._client() as client:
+            response = client.get(
+                "/api/v3/history",
+                params={"downloadId": download_id, "eventType": 1, "page": page, "pageSize": 100},
+            )
+            response.raise_for_status()
+            return response.json()
+
+    def queue_page(self, page: int, *, page_size: int = 100) -> dict:
+        """Read one page of Activity, including releases unmatched to a movie."""
+        with self._client() as client:
+            response = client.get(
+                "/api/v3/queue",
+                params={
+                    "page": page,
+                    "pageSize": page_size,
+                    "sortKey": "added",
+                    "sortDirection": "ascending",
+                    "includeUnknownMovieItems": "true",
+                },
+            )
+            response.raise_for_status()
+            return response.json()
+
     def quality_profiles(self) -> list[dict]:
         """Return the configured Radarr quality profiles."""
         return self._get("/api/v3/qualityprofile")

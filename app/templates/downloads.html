@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% macro review_link(provider, queue_id, snapshot) %}
+  {% if queue_id is not none %}
+  <a class="inline-block text-sm font-medium text-sky-300 underline hover:text-sky-200"
+     href="{{ url_for('review_release', provider=provider, queue_id=queue_id).path }}?snapshot={{ snapshot }}">
+    Review release
+  </a>
+  {% else %}
+  <p class="text-sm text-slate-400">Ineligible for replacement. The queue item could not be identified.</p>
+  {% endif %}
+{% endmacro %}
+
+{% block title %}Import Issues · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-3xl">
+  <h1 class="mb-6 text-xl font-semibold">Import Issues</h1>
+  <section aria-labelledby="radarr-issues" class="space-y-3">
+    <h2 id="radarr-issues" class="text-base font-medium text-slate-200">Radarr import issues</h2>
+    {% if downloads.state == 'unconfigured' %}
+    <p class="rounded-md border border-slate-800 px-4 py-3 text-sm text-slate-300">
+      Radarr is not configured. <a href="/settings" class="underline hover:text-slate-100">Open Settings</a>.
+    </p>
+    {% elif downloads.state == 'offline' %}
+    <p class="rounded-md border border-amber-800 px-4 py-3 text-sm text-amber-200">
+      Could not load the Radarr queue. Check your connection in <a href="/settings" class="underline hover:text-amber-100">Settings</a>.
+    </p>
+    {% elif not downloads.issues %}
+    <p class="rounded-md border border-slate-800 px-4 py-3 text-sm text-slate-300">
+      No Radarr import issues.
+    </p>
+    {% else %}
+    <ul role="list" class="space-y-3">
+      {% for issue in downloads.issues %}
+      <li class="space-y-3 rounded-md border border-slate-800 bg-slate-800/40 px-4 py-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h3 class="min-w-0 break-words text-sm font-semibold">{{ issue.title or 'Untitled release' }}</h3>
+          <span class="text-xs font-medium text-amber-300">
+            {% if issue.import_state == 'importBlocked' %}Import blocked{% else %}Import pending{% endif %}
+          </span>
+        </div>
+        {% for group in issue.status_messages or [] %}
+        <div class="space-y-1 break-words text-sm">
+          {% if group.title %}<p class="font-medium text-slate-200">{{ group.title }}</p>{% endif %}
+          {% if group.messages %}
+          <ul class="list-disc space-y-1 pl-5 text-slate-300">
+            {% for message in group.messages %}<li class="whitespace-pre-line">{{ message }}</li>{% endfor %}
+          </ul>
+          {% endif %}
+        </div>
+        {% endfor %}
+        {% if issue.error_message %}
+        <p class="whitespace-pre-line break-words text-sm text-slate-300">{{ issue.error_message }}</p>
+        {% endif %}
+        {{ review_link('radarr', issue.id, issue.review_snapshot) }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  <section aria-labelledby="sonarr-issues" class="mt-8 space-y-3">
+    <h2 id="sonarr-issues" class="text-base font-medium text-slate-200">Sonarr import issues</h2>
+    {% if sonarr_downloads.state == 'unconfigured' %}
+    <p class="rounded-md border border-slate-800 px-4 py-3 text-sm text-slate-300">
+      Sonarr is not configured. <a href="/settings#sonarr" class="underline hover:text-slate-100">Open Settings</a>.
+    </p>
+    {% elif sonarr_downloads.state == 'offline' %}
+    <p class="rounded-md border border-amber-800 px-4 py-3 text-sm text-amber-200">
+      Could not load the Sonarr queue. Check your connection in <a href="/settings#sonarr" class="underline hover:text-amber-100">Settings</a>.
+    </p>
+    {% elif not sonarr_downloads.issues %}
+    <p class="rounded-md border border-slate-800 px-4 py-3 text-sm text-slate-300">
+      No Sonarr import issues.
+    </p>
+    {% else %}
+    <ul role="list" class="space-y-3">
+      {% for issue in sonarr_downloads.issues %}
+      <li class="space-y-3 rounded-md border border-slate-800 bg-slate-800/40 px-4 py-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h3 class="min-w-0 break-words text-sm font-semibold">{{ issue.title or 'Untitled release' }}</h3>
+          <span class="text-xs font-medium text-amber-300">
+            {% if issue.import_state == 'importBlocked' %}Import blocked{% else %}Import pending{% endif %}
+          </span>
+        </div>
+        {% if issue.series_title or issue.episodes %}
+        <p class="break-words text-sm text-slate-300">
+          {% if issue.series_title %}{{ issue.series_title }}{% endif %}
+          {% if issue.series_title and issue.episodes %} · {% endif %}
+          {{ issue.episodes | join(', ') }}
+        </p>
+        {% endif %}
+        {% if issue.reasons %}
+        <ul class="list-disc space-y-1 break-words pl-5 text-sm text-slate-300">
+          {% for reason in issue.reasons %}<li class="whitespace-pre-line">{{ reason }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+        {{ review_link('sonarr', issue.review_id, issue.review_snapshot) }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

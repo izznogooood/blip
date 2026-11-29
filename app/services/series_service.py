@@ -1,0 +1,258 @@
+import logging
+from collections import defaultdict
+from datetime import UTC, datetime
+from json import JSONDecodeError
+from threading import Lock
+
+import httpx
+from pydantic import ValidationError
+
+from app.clients.sonarr_client import Episode, LibrarySeries, QualityProfile, SeriesLookup, SonarrClient
+from app.clients.tmdb_client import TMDBClient
+from app.schemas.series import EpisodeCounts, LibraryStatus, Series, SeriesDetail, SeriesPage, SeriesSeason
+from app.schemas.tmdb import parse_year
+from app.services.cache_service import DETAILS_CACHE_TTL, LIST_CACHE_TTL, CacheService
+
+logger = logging.getLogger(__name__)
+_series_edit_lock = Lock()
+
+
+class SeriesAddError(Exception):
+    pass
+
+
+class SeriesManagementError(Exception):
+    pass
+
+
+class SeriesService:
+    def __init__(
+        self,
+        client: TMDBClient,
+        *,
+        cache: CacheService,
+        sonarr: SonarrClient | None = None,
+        root_folder: str | None = None,
+        quality_profile_id: int | None = None,
+    ) -> None:
+        self._client = client
+        self._cache = cache
+        self._sonarr = sonarr
+        self._root_folder = root_folder
+        self.default_quality_profile_id = quality_profile_id
+
+    def popular(self, page: int = 1) -> SeriesPage:
+        payload = self._cache.get_or_fetch(
+            f"tmdb:tv:list:popular:{page}",
+            lambda: self._client.popular_series(page=page),
+            LIST_CACHE_TTL,
+        )
+        return SeriesPage.from_tmdb(payload, page=page)
+
+    def search(self, query: str, page: int = 1) -> SeriesPage:
+        payload = self._cache.get_or_fetch(
+            f"tmdb:tv:search:{query.lower()}:{page}",
+            lambda: self._client.search_series(query, page=page),
+            LIST_CACHE_TTL,
+        )
+        return SeriesPage.from_tmdb(payload, page=page)
+
+    def details(self, series_id: int) -> SeriesDetail:
+        payload = self._cache.get_or_fetch(
+            f"tmdb:tv:detail:{series_id}",
+            lambda: self._client.series_details(series_id),
+            DETAILS_CACHE_TTL,
+        )
+        library_status, library_show = self._library_status(series_id)
+        seasons = {
+            season["season_number"]: SeriesSeason(
+                number=season["season_number"],
+                name=season.get("name") or f'Season {season["season_number"]}',
+                year=parse_year(season.get("air_date")),
+                episode_count=season.get("episode_count"),
+            )
+            for season in (payload.get("seasons") or [])
+        }
+        if library_show is not None:
+            episodes_by_season = self._episodes_by_season(library_show.id) if library_show.seasons else None
+            for saved in library_show.seasons:
+                season = seasons.setdefault(saved.number, SeriesSeason(
+                    number=saved.number, name=f"Season {saved.number}" if saved.number else "Specials",
+                ))
+                season.monitored = saved.monitored
+                if episodes_by_season is not None:
+                    episodes = episodes_by_season.get(saved.number, [])
+                    season.sonarr_counts = EpisodeCounts(
+                        total=len(episodes),
+                        monitored=(
+                            None if any(episode.monitored is None for episode in episodes)
+                            else sum(episode.monitored is True for episode in episodes)
+                        ),
+                        on_disk=sum(episode.on_disk for episode in episodes),
+                    )
+        return SeriesDetail(
+            series=Series.from_tmdb(payload),
+            overview=payload.get("overview") or "",
+            seasons=sorted(seasons.values(), key=lambda season: season.number, reverse=True),
+            library_status=library_status,
+            sonarr_monitored=library_show.monitored if library_show else None,
+            monitor_new_items=library_show.monitor_new_items if library_show else None,
+        )
+
+    def _episodes_by_season(self, sonarr_id: int | None) -> dict[int, list[Episode]] | None:
+        if self._sonarr is None or sonarr_id is None:
+            return None
+        try:
+            episodes = self._sonarr.episodes(sonarr_id)
+        except (httpx.HTTPError, JSONDecodeError, ValidationError) as exc:
+            logger.warning("Sonarr episode counts unavailable (%s, sonarr_id=%s)", type(exc).__name__, sonarr_id)
+            return None
+        by_season: dict[int, list[Episode]] = defaultdict(list)
+        for episode in episodes:
+            if episode.series_id == sonarr_id:
+                by_season[episode.season_number].append(episode)
+        return by_season
+
+    def quality_profiles(self) -> list[QualityProfile]:
+        return self._sonarr.quality_profiles() if self._sonarr else []
+
+    def add(
+        self,
+        series_id: int,
+        *,
+        seasons: set[int],
+        future: bool,
+        search: bool,
+        quality_profile_id: int | None = None,
+    ) -> None:
+        sonarr = self._sonarr
+        if sonarr is None:
+            raise SeriesAddError("Connect Sonarr in Settings before adding a series.")
+        tvdb_id = self._tvdb_id(series_id)
+        if tvdb_id is None:
+            raise SeriesAddError("TMDB has no TVDB ID for this series.")
+        if self._library_match(sonarr, tvdb_id) is not None:
+            return
+        if not self._root_folder:
+            raise SeriesAddError("Set a Sonarr root folder in Settings first.")
+        if quality_profile_id is None:
+            quality_profile_id = self.default_quality_profile_id
+        if quality_profile_id is None or quality_profile_id <= 0:
+            raise SeriesAddError("Select a TV quality profile or set a default in Settings.")
+        if not seasons and not future:
+            raise SeriesAddError("Select at least one season or enable future seasons.")
+
+        match = self._lookup(sonarr, tvdb_id)
+        if match is None:
+            raise SeriesAddError("Sonarr has no matching series for this TVDB ID.")
+        available = {season.number for season in match.seasons}
+        if not available or not seasons <= available:
+            raise SeriesAddError("Sonarr does not list all the requested seasons yet.")
+
+        payload = {
+            "tvdbId": tvdb_id,
+            "title": match.title,
+            "rootFolderPath": self._root_folder,
+            "qualityProfileId": quality_profile_id,
+            "seasonFolder": True,
+            "monitored": True,
+            "monitorNewItems": "all" if future else "none",
+            "seasons": [
+                {"seasonNumber": number, "monitored": number in seasons}
+                for number in sorted(available)
+            ],
+            "addOptions": {"monitor": "skip", "searchForMissingEpisodes": search},
+        }
+        try:
+            sonarr.add_series(payload)
+        except httpx.HTTPStatusError as exc:
+            # Sonarr can reject the POST if another request added the series first.
+            if exc.response.status_code not in {400, 409} or self._library_match(sonarr, tvdb_id) is None:
+                raise
+
+    def save_monitoring(self, series_id: int, *, season_number: int | None, enabled: bool) -> None:
+        with _series_edit_lock:
+            sonarr, sonarr_id, show = self._managed_show(series_id)
+            if season_number is None:
+                preference = "all" if enabled else "none"
+                if show.monitor_new_items == preference:
+                    return
+                show.monitor_new_items = preference
+            else:
+                season = next((season for season in show.seasons if season.number == season_number), None)
+                if season is None:
+                    raise SeriesManagementError("Sonarr does not list this season for the series.")
+                if season.monitored == enabled:
+                    return
+                season.monitored = enabled
+            sonarr.update_series(sonarr_id, show)
+
+    def search_season(self, series_id: int, season_number: int) -> bool:
+        sonarr, sonarr_id, show = self._managed_show(series_id)
+        if not any(season.number == season_number for season in show.seasons):
+            raise SeriesManagementError("Sonarr does not list this season for the series.")
+
+        episodes = sonarr.episodes(sonarr_id, season_number=season_number)
+        now = datetime.now(UTC)
+        missing = sorted({
+            episode.id for episode in episodes
+            if episode.series_id == sonarr_id and episode.season_number == season_number
+            and not episode.on_disk
+            and episode.air_date_utc is not None and episode.air_date_utc <= now
+        })
+        if missing:
+            sonarr.search_episodes(missing)
+        return bool(missing)
+
+    def _tvdb_id(self, series_id: int) -> int | None:
+        external_ids = self._cache.get_or_fetch(
+            f"tmdb:tv:external-ids:{series_id}",
+            lambda: self._client.series_external_ids(series_id),
+            DETAILS_CACHE_TTL,
+        )
+        tvdb_id = external_ids.get("tvdb_id")
+        return tvdb_id if type(tvdb_id) is int and tvdb_id > 0 else None
+
+    @staticmethod
+    def _library_match(sonarr: SonarrClient, tvdb_id: int) -> LibrarySeries | None:
+        return next((show for show in sonarr.library_series(tvdb_id) if show.tvdb_id == tvdb_id), None)
+
+    def _managed_show(self, series_id: int) -> tuple[SonarrClient, int, LibrarySeries]:
+        sonarr = self._sonarr
+        if sonarr is None:
+            raise SeriesManagementError("Connect Sonarr in Settings before managing seasons.")
+        tvdb_id = self._tvdb_id(series_id)
+        match = self._library_match(sonarr, tvdb_id) if tvdb_id is not None else None
+        if match is None or match.id is None:
+            raise SeriesManagementError("This series is not available in your Sonarr library.")
+        show = sonarr.series(match.id)
+        if show.id != match.id or show.tvdb_id != tvdb_id:
+            raise SeriesManagementError("Sonarr returned a different series. Reload the page and try again.")
+        return sonarr, match.id, show
+
+    @staticmethod
+    def _lookup(sonarr: SonarrClient, tvdb_id: int) -> SeriesLookup | None:
+        return next((show for show in sonarr.lookup_series(tvdb_id) if show.tvdb_id == tvdb_id), None)
+
+    def _library_status(self, series_id: int) -> tuple[LibraryStatus, LibrarySeries | None]:
+        try:
+            tvdb_id = self._tvdb_id(series_id)
+        except (httpx.HTTPError, JSONDecodeError) as exc:
+            logger.warning("Series external IDs failed (%s, series_id=%s)", type(exc).__name__, series_id)
+            return "mapping_unavailable", None
+
+        if tvdb_id is None:
+            return "no_mapping", None
+        if self._sonarr is None:
+            return "sonarr_unconfigured", None
+
+        try:
+            show = self._library_match(self._sonarr, tvdb_id)
+            if show is not None:
+                return "in_library", show
+            if self._lookup(self._sonarr, tvdb_id) is not None:
+                return "matched", None
+        except (httpx.HTTPError, JSONDecodeError, ValidationError) as exc:
+            logger.warning("Sonarr series check failed (%s, series_id=%s)", type(exc).__name__, series_id)
+            return "sonarr_unavailable", None
+        return "no_match", None

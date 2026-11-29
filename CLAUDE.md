@@ -45,6 +45,13 @@ path only when starting a planned milestone.
 **Either path:** a new architectural choice → add a short ADR (≤10 lines) to
 docs/DECISIONS.md and a one-line entry to its index.
 
+**Test cleanup.** Check what is already running before starting an app, container,
+or mock service. Use an isolated instance for tests that require a restart or
+rebuild if the user's instance is already running. Before reporting back, stop
+any instances you started for the task, including after failed checks, and verify
+they are stopped. Keep existing services running and preserve persistent data.
+Leave a test instance running only if the user asks.
+
 ## Out of scope (v1)
 
 Auth, multi-user, mobile app, Jellyfin, scheduled adding, RT scraping,

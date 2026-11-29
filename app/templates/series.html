@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Series · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex flex-wrap items-center gap-2"
+     hx-target="#series-discovery"
+     hx-swap="innerHTML"
+     hx-sync="#series-search-form:replace"
+     hx-indicator="#series-loading"
+     x-data="{ seriesQuery: {{ query | tojson | forceescape }} }">
+  <form action="/series" method="get" hx-get="/series" @submit="seriesQuery = ''">
+    <button id="series-popular-button" type="submit"
+            aria-pressed="{{ 'false' if query else 'true' }}"
+            :aria-pressed="seriesQuery.trim() === '' ? 'true' : 'false'"
+            class="whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 aria-pressed:bg-slate-100 aria-pressed:text-slate-900 aria-pressed:hover:bg-slate-100">
+      Popular Series
+    </button>
+  </form>
+  <form id="series-search-form" action="/series" method="get" role="search"
+        hx-get="/series"
+        hx-trigger="submit, input[event.target.value.trim().length !== 1] delay:400ms"
+        class="ml-auto min-w-0 flex-1 sm:flex-none">
+    <label for="series-search" class="sr-only">Search series by title</label>
+    <input id="series-search" type="search" name="query" value="{{ query }}" maxlength="200"
+           x-model="seriesQuery"
+           placeholder="Search series…"
+           class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 focus:border-slate-500 focus:outline-none sm:w-auto" />
+  </form>
+</div>
+<div id="series-discovery">
+  {% include "partials/series_grid.html" %}
+</div>
+<div id="series-loading" role="status"
+     class="htmx-indicator fixed inset-0 z-40 items-center justify-center bg-slate-900/80 backdrop-blur-sm">
+  {% with spinner_label = "Loading series…" %}
+    {% include "partials/_spinner.html" %}
+  {% endwith %}
+</div>
+{% endblock %}

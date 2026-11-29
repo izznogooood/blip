@@ -1,2 +1,57 @@
-// Blip client-side glue. Intentionally minimal for v1 — HTMX and Alpine.js
-// (loaded in base.html) cover interactivity.
+(() => {
+  const badges = document.querySelectorAll('[data-downloads-badge]');
+  if (!badges.length) return;
+
+  const refreshInterval = 60_000;
+  let nextRefresh = 0;
+  let timer;
+  let refreshing = false;
+
+  function renderCount({ state, count }) {
+    const label = count === 1 ? '1 import issue' : `${count} import issues`;
+    const display = state === 'unavailable' ? '?' : `${count}${state === 'partial' ? '+' : ''}`;
+    const description = {
+      ready: label,
+      partial: `At least ${label}. Some queues are unavailable.`,
+      unavailable: 'Import issue count unavailable.',
+    }[state];
+
+    for (const badge of badges) {
+      badge.firstElementChild.textContent = display;
+      badge.lastElementChild.textContent = description;
+      badge.title = description;
+      badge.hidden = false;
+    }
+  }
+
+  function scheduleRefresh() {
+    clearTimeout(timer);
+    if (!document.hidden && !refreshing) {
+      timer = setTimeout(refresh, Math.max(0, nextRefresh - Date.now()));
+    }
+  }
+
+  async function refresh() {
+    if (document.hidden || refreshing) return;
+    refreshing = true;
+    nextRefresh = Date.now() + refreshInterval;
+    try {
+      const response = await fetch('/downloads/count');
+      if (!response.ok) throw new Error('Could not load the import issue count');
+      renderCount(await response.json());
+    } catch {
+      renderCount({ state: 'unavailable', count: null });
+    } finally {
+      refreshing = false;
+      scheduleRefresh();
+    }
+  }
+
+  const initialCount = document.currentScript.dataset.downloadsCount;
+  if (initialCount) {
+    renderCount(JSON.parse(initialCount));
+    nextRefresh = Date.now() + refreshInterval;
+  }
+  document.addEventListener('visibilitychange', scheduleRefresh);
+  scheduleRefresh();
+})();
