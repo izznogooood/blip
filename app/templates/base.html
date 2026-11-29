@@ -54,13 +54,15 @@
     <div class="mx-auto max-w-6xl px-4 py-4">
       {# Desktop header #}
       <div class="hidden md:flex items-center justify-between">
-        <a href="/" class="flex items-center gap-1.5">
-          <span class="text-2xl font-bold tracking-tight">{{ app_name }}</span>
-        </a>
-        <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1.5">
-          <span class="text-xs text-slate-400">Powered by</span>
-          <img src="{{ url_for('static', path='blue_square.svg') }}" alt="The Movie Database (TMDB)" class="h-3 w-auto" />
-        </a>
+        <div class="flex items-center gap-4">
+          <a href="/" class="flex items-center gap-1.5">
+            <span class="text-2xl font-bold tracking-tight">{{ app_name }}</span>
+          </a>
+          <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1.5">
+            <span class="text-xs text-slate-400">Powered by</span>
+            <img src="{{ url_for('static', path='blue_square.svg') }}" alt="The Movie Database (TMDB)" class="h-3 w-auto" />
+          </a>
+        </div>
         <nav aria-label="Main navigation" class="flex items-center gap-2">
           {{ discovery_links() }}
           <a href="/downloads"{% if request.url.path == '/downloads' %} aria-current="page"{% endif %}
