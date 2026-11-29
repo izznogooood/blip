@@ -28,7 +28,7 @@ Build in small vertical slices. One milestone per session. Keep the app runnable
 | [15. Downloads needing attention](ARCHIVES.md#milestone-15-downloads-needing-attention) | ✅ Complete |
 | [16. Series discovery and season controls](ARCHIVES.md#milestone-16-series-discovery-and-season-controls) | ✅ Complete |
 | [17. Reviewed release replacement](ARCHIVES.md#milestone-17-reviewed-release-replacement) | ✅ Complete |
-| [18. v2 README showcase](milestones/M18.md) | ⬜ Not started |
+| [18. v2 README showcase](milestones/M18.md) | ✅ Complete |
 
 ### After v2
 
@@ -40,7 +40,7 @@ Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
 
 ## Active milestone
 
-**M17.3** is implemented and verified with fixtures. After M17 acceptance, the next session is **M18.1**, [Showcase Blip v2](milestones/M18.md#m181--showcase-blip-v2).
+None.
 
 ## Session workflow
 
