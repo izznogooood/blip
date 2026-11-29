@@ -383,7 +383,7 @@ def test_review_pack_uses_queue_and_grab_history_across_pages(downloads_client):
             assert request.url.params["eventType"] == "1"
             return httpx.Response(200, json={"totalRecords": 3, "page": page, "records": [{
                 "downloadId": "pack-hash", "sourceTitle": pack["title"], "eventType": "grabbed",
-                "seriesId": 7, "episodeId": page,
+                "id": page, "seriesId": 7, "episodeId": page,
             }]})
         if path == "/api/v3/series/7":
             return httpx.Response(200, json={"id": 7, "tvdbId": 70, "title": "Example <series>"})
@@ -550,6 +550,7 @@ class PackReplacementFixture:
         self.searches = []
         self.removed = False
         self.grab_ids = [1, 2, 3, 4]
+        self.overlap_history = False
         self.grab_client = "Client A"
         self.files = {1}
         self.files_after_removal = {1, 2}
@@ -575,6 +576,7 @@ class PackReplacementFixture:
             return httpx.Response(200, json={"totalRecords": len(self.grab_ids), "page": page, "records": [{
                 "downloadId": "pack-hash", "sourceTitle": "Example pack", "eventType": "grabbed",
                 "seriesId": 7, "episodeId": self.grab_ids[page - 1],
+                "id": page - 1 if self.overlap_history and page > 1 else page,
                 "data": {"downloadClientName": self.grab_client if page == 2 else "Client A"},
             }]})
         if (method, path) == ("GET", self.series_path):
@@ -676,6 +678,21 @@ def test_pack_replacement_rejects_changed_history_scope(downloads_client):
         result = client.post(fixture.replace_path, data=form)
         assert result.status_code == 409
         assert "pack or its episode list changed" in result.text
+        assert all(method == "GET" for method, _, _ in fixture.calls)
+
+
+def test_pack_replacement_rejects_overlapping_history_pages(downloads_client):
+    fixture = PackReplacementFixture()
+    fixture.grab_ids.insert(0, 1)
+    with fixture.client(downloads_client) as client:
+        # Distinct history events can identify the same episode.
+        form = fixture.preview(client)
+        fixture.overlap_history = True
+        review = client.get(review_link(client.get("/downloads"), "sonarr"))
+        assert "Confirm replacement" not in review.text
+        assert "Could not verify all library targets" in review.text
+        result = client.post(fixture.replace_path, data=form)
+        assert result.status_code == 409
         assert all(method == "GET" for method, _, _ in fixture.calls)
 
 

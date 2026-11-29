@@ -86,6 +86,7 @@ class _SonarrQueueRecord(_QueueRecord):
 
 
 class _Grab(BaseModel):
+    id: int | None = Field(None, gt=0)
     download_id: str = Field(alias="downloadId")
     event_type: str = Field(alias="eventType")
     source_title: str = Field(alias="sourceTitle")
@@ -332,9 +333,11 @@ class DownloadsService:
         download_id: str,
     ) -> None:
         series_id = grabs[0].series_id
+        grab_ids = {grab.id for grab in grabs}
         episode_ids = {grab.episode_id for grab in grabs}
         if (
-            series_id is None or series_id <= 0 or {grab.series_id for grab in grabs} != {series_id}
+            None in grab_ids or len(grab_ids) != len(grabs)
+            or series_id is None or series_id <= 0 or {grab.series_id for grab in grabs} != {series_id}
             or any(episode_id is None or episode_id <= 0 for episode_id in episode_ids)
             or any(
                 not isinstance(record, _SonarrQueueRecord) or record.series_id != series_id
