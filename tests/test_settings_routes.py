@@ -1,3 +1,5 @@
+import re
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -78,6 +80,11 @@ def test_settings_page_renders(client: TestClient) -> None:
     assert 'name="radarr_default_minimum_availability"' in resp.text
     assert resp.text.count('"/settings/radarr-options"') == 1
     assert 'hx-post="/settings/radarr-options"' in resp.text
+    visible_text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
+    assert (
+        "About This application uses TMDB and the TMDB APIs but is not endorsed, "
+        "certified, or otherwise approved by TMDB."
+    ) in visible_text
     assert 'hx-include="[name=\'radarr_base_url\'],[name=\'radarr_api_key\']"' in resp.text
     assert 'hx-params="radarr_base_url,radarr_api_key"' in resp.text
     assert 'hx-trigger="load"' not in resp.text
