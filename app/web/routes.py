@@ -1,4 +1,5 @@
 import logging
+from json import JSONDecodeError
 from pathlib import Path
 
 import httpx
@@ -106,14 +107,14 @@ def _annotate_radarr(
 def _quality_profiles(radarr: RadarrService | None) -> list:
     """Fetch Radarr quality profiles for the per-movie override dropdown.
 
-    Fail-soft: a Radarr outage or missing config yields an empty list, in
-    which case the Add form just uses the configured default profile.
+    If profiles are unavailable, the Add form uses the retry selection when
+    present and otherwise falls back to the configured default profile.
     """
     if radarr is None:
         return []
     try:
         return radarr.quality_profiles()
-    except httpx.HTTPError:
+    except (httpx.HTTPError, JSONDecodeError):
         return []
 
 

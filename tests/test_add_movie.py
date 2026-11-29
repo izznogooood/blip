@@ -140,7 +140,9 @@ def test_add_from_modal_closes_modal_and_updates_card_oob(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("source", ["card", "modal"])
-@pytest.mark.parametrize("profile_lookup", ["available", "unavailable", "missing_selection"])
+@pytest.mark.parametrize(
+    "profile_lookup", ["available", "unavailable", "missing_selection", "unreadable"]
+)
 def test_add_retry_preserves_selected_profile(monkeypatch, source, profile_lookup) -> None:
     _settings(monkeypatch)
 
@@ -155,6 +157,12 @@ def test_add_retry_preserves_selected_profile(monkeypatch, source, profile_looku
             return super().add_movie(payload)
 
         def quality_profiles(self) -> list[dict]:
+            if profile_lookup == "unreadable":
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/html"},
+                    text="<html><body>Maintenance</body></html>",
+                ).json()
             if profile_lookup == "unavailable":
                 request = httpx.Request("GET", "http://radarr/api/v3/qualityprofile")
                 raise httpx.ConnectError("down", request=request)
@@ -177,7 +185,7 @@ def test_add_retry_preserves_selected_profile(monkeypatch, source, profile_looku
             assert "Could not add the movie" in response.text
             assert "Add + Search" in response.text
 
-            if profile_lookup == "unavailable":
+            if profile_lookup in {"unavailable", "unreadable"}:
                 assert "<select" not in response.text
                 pattern = r'type="hidden" name="quality_profile_id" value="(\d+)"'
             else:
