@@ -37,6 +37,15 @@
     {% if detail.sonarr_monitored is sameas false %}
     <p class="mt-1 text-sm text-slate-400">Series monitoring is paused in Sonarr.</p>
     {% endif %}
+    {% set next_episode = detail.next_episode %}
+    {% if next_episode %}
+    {% set airs = next_episode.air_date_utc %}
+    <p class="mt-1 text-sm text-slate-300">
+      Next episode:
+      {% if next_episode.episode_number is not none %}{{ "S%02dE%02d" | format(next_episode.season_number, next_episode.episode_number) }}{% else %}Season {{ next_episode.season_number }}{% endif %}
+      on <time datetime="{{ airs.isoformat() }}" data-local-date>{{ airs.strftime("%a") }} {{ airs.day }} {{ airs.strftime("%b %Y") }}</time>
+    </p>
+    {% endif %}
 
     {% set manage_url %}/series/{{ detail.series.id }}/manage{% if query %}?query={{ query | urlencode }}{% endif %}{% endset %}
     {% if detail.monitor_new_items in ('all', 'none') %}
@@ -80,6 +89,9 @@
             {% set unit = "episode" if counts.total == 1 else "episodes" %}
             <span class="text-slate-300">{% if counts.monitored is none %}Episode monitoring unavailable{% else %}{{ counts.monitored }}/{{ counts.total }} {{ unit }} monitored{% endif %}</span>
             <span class="text-slate-400">{{ counts.on_disk }}/{{ counts.total }} {{ unit }} on disk</span>
+            {% if counts.unaired %}
+            <span class="text-slate-400">{% if counts.unaired == counts.total %}Not aired yet{% else %}{{ counts.unaired }} not aired yet{% endif %}</span>
+            {% endif %}
             {% elif counts is not none %}
             <span class="text-slate-400">No episodes listed in Sonarr</span>
             {% elif season.monitored is not none %}
@@ -97,7 +109,8 @@
                   aria-label="{{ monitor_label }} {{ season.name }}"
                   class="min-w-[9rem] rounded-md bg-slate-700 px-3 py-1.5 hover:bg-slate-600">{{ monitor_label }}</button>
           <button type="submit" name="action" value="search" aria-label="Search {{ season.name }} for missing episodes"
-                  class="rounded-md bg-blue-600 px-3 py-1.5 hover:bg-blue-500">Search missing</button>
+                  {% if season.sonarr_counts is not none and not season.sonarr_counts.missing_aired %}disabled{% endif %}
+                  class="rounded-md bg-blue-600 px-3 py-1.5 hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-700/50 disabled:text-slate-500 disabled:hover:bg-slate-700/50">Search missing</button>
         </form>
         {% endif %}
       </li>

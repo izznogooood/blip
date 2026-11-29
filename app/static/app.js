@@ -1,4 +1,17 @@
 (() => {
+  // Show air dates in the browser's time zone. The server renders the UTC date as a fallback.
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+  });
+  for (const element of document.querySelectorAll('time[data-local-date]')) {
+    const date = new Date(element.dateTime);
+    if (Number.isNaN(date.getTime())) continue;
+    const parts = Object.fromEntries(formatter.formatToParts(date).map(({ type, value }) => [type, value]));
+    element.textContent = `${parts.weekday} ${parts.day} ${parts.month} ${parts.year}`;
+  }
+})();
+
+(() => {
   const badges = document.querySelectorAll('[data-downloads-badge]');
   if (!badges.length) return;
 

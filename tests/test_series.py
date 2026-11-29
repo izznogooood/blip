@@ -522,6 +522,58 @@ def _assert_season_monitoring(html: str, season_name: str, number: int, monitore
     assert "aria-pressed" not in row
 
 
+def _season_row(html: str, number: int) -> str:
+    row = next(row for row in html.split("<li ")[1:] if f'name="season_number" value="{number}"' in row)
+    return row.split("</li>")[0]
+
+
+def _search_disabled(html: str, number: int) -> bool:
+    button = re.search(r'<button [^>]*value="search"[^>]*>', _season_row(html, number))
+    assert button is not None
+    return re.search(r"\sdisabled\s", button.group(0)) is not None
+
+
+@pytest.mark.parametrize(("upcoming", "expected", "fallback"), [
+    # Earliest across seasons, even when unmonitored. Specials and undated episodes are ignored.
+    ([
+        (0, 1, "2998-01-01T00:00:00Z", True),
+        (5, 1, "2999-03-01T00:00:00Z", True),
+        (4, 8, "2999-02-05T02:00:00Z", False),
+        (4, 9, None, True),
+    ], "S04E08", "Tue 5 Feb 2999"),
+    # A season released at once shows its first episode.
+    ([(4, 3, "2999-02-05T02:00:00Z", True), (4, 2, "2999-02-05T02:00:00Z", True)], "S04E02", "Tue 5 Feb 2999"),
+    ([(4, None, "2999-02-05T02:00:00Z", True)], "Season 4", "Tue 5 Feb 2999"),
+    ([(4, 1, "2000-01-01T00:00:00Z", True), (4, 2, None, True), (0, 1, "2999-01-01T00:00:00Z", True)], None, None),
+])
+def test_series_detail_next_episode(
+    browse: Callable, library_show: dict,
+    upcoming: list[tuple], expected: str | None, fallback: str | None,
+) -> None:
+    episodes = [
+        {
+            "id": index, "seriesId": 9, "seasonNumber": season, "episodeNumber": number,
+            "airDateUtc": air_date, "monitored": monitored, "hasFile": False,
+        }
+        for index, (season, number, air_date, monitored) in enumerate(upcoming, start=1)
+    ]
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[library_show])
+        return httpx.Response(200, json=episodes)
+
+    response = browse(_season_tmdb, sonarr).get("/series/43")
+    assert response.status_code == 200
+    if expected is None:
+        assert "Next episode:" not in response.text
+    else:
+        line = response.text.split("Next episode:")[1].split("</p>")[0]
+        assert line.split()[0:2] == (expected.split() if " " in expected else [expected, "on"])
+        assert 'datetime="2999-02-05T02:00:00+00:00" data-local-date' in line
+        assert f">{fallback}</time>" in line
+
+
 @pytest.mark.parametrize("status", [200, 503])
 def test_series_detail_episode_counts(
     browse: Callable, library_show: dict, status: int, caplog: pytest.LogCaptureFixture,
@@ -563,7 +615,12 @@ def test_series_detail_episode_counts(
         assert "1/2 episodes monitored" in response.text
         assert "1/2 episodes on disk" in response.text
         assert "No episodes listed in Sonarr" in response.text
+        # Season 4 only lacks unaired episodes, Season 1 lacks aired ones, the others are empty.
+        assert "3 not aired yet" in _season_row(response.text, 4)
+        assert "not aired yet" not in _season_row(response.text, 1).lower()
+        assert [_search_disabled(response.text, number) for number in (4, 1, 5, 0)] == [True, False, True, True]
     else:
+        assert not any(_search_disabled(response.text, number) for number in (4, 1, 5, 0))
         assert "Episode counts unavailable" in response.text
         assert "No episodes listed in Sonarr" not in response.text
         assert _SONARR_KEY not in response.text + caplog.text

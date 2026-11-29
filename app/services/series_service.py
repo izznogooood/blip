@@ -9,7 +9,9 @@ from pydantic import ValidationError
 
 from app.clients.sonarr_client import Episode, LibrarySeries, QualityProfile, SeriesLookup, SonarrClient
 from app.clients.tmdb_client import TMDBClient
-from app.schemas.series import EpisodeCounts, LibraryStatus, Series, SeriesDetail, SeriesPage, SeriesSeason
+from app.schemas.series import (
+    EpisodeCounts, LibraryStatus, NextEpisode, Series, SeriesDetail, SeriesPage, SeriesSeason,
+)
 from app.schemas.tmdb import parse_year
 from app.services.cache_service import DETAILS_CACHE_TTL, LIST_CACHE_TTL, CacheService
 
@@ -64,6 +66,7 @@ class SeriesService:
             DETAILS_CACHE_TTL,
         )
         library_status, library_show = self._library_status(series_id)
+        next_episode = None
         seasons = {
             season["season_number"]: SeriesSeason(
                 number=season["season_number"],
@@ -75,6 +78,9 @@ class SeriesService:
         }
         if library_show is not None:
             episodes_by_season = self._episodes_by_season(library_show.id) if library_show.seasons else None
+            now = datetime.now(UTC)
+            if episodes_by_season is not None:
+                next_episode = self._next_episode(episodes_by_season, now)
             for saved in library_show.seasons:
                 season = seasons.setdefault(saved.number, SeriesSeason(
                     number=saved.number, name=f"Season {saved.number}" if saved.number else "Specials",
@@ -89,6 +95,8 @@ class SeriesService:
                             else sum(episode.monitored is True for episode in episodes)
                         ),
                         on_disk=sum(episode.on_disk for episode in episodes),
+                        missing_aired=sum(not episode.on_disk and episode.has_aired(now) for episode in episodes),
+                        unaired=sum(not episode.on_disk and not episode.has_aired(now) for episode in episodes),
                     )
         return SeriesDetail(
             series=Series.from_tmdb(payload),
@@ -97,7 +105,24 @@ class SeriesService:
             library_status=library_status,
             sonarr_monitored=library_show.monitored if library_show else None,
             monitor_new_items=library_show.monitor_new_items if library_show else None,
+            next_episode=next_episode,
         )
+
+    @staticmethod
+    def _next_episode(episodes_by_season: dict[int, list[Episode]], now: datetime) -> NextEpisode | None:
+        upcoming = [
+            (episode.air_date_utc, episode.season_number, episode.episode_number)
+            for season_number, episodes in episodes_by_season.items() if season_number > 0
+            for episode in episodes
+            if episode.air_date_utc is not None and not episode.has_aired(now)
+        ]
+        if not upcoming:
+            return None
+        # Several episodes can share an air time, so show the first of them.
+        air_date, season_number, episode_number = min(
+            upcoming, key=lambda item: (item[0], item[1], item[2] or 0),
+        )
+        return NextEpisode(season_number=season_number, episode_number=episode_number, air_date_utc=air_date)
 
     def _episodes_by_season(self, sonarr_id: int | None) -> dict[int, list[Episode]] | None:
         if self._sonarr is None or sonarr_id is None:
@@ -199,8 +224,7 @@ class SeriesService:
         missing = sorted({
             episode.id for episode in episodes
             if episode.series_id == sonarr_id and episode.season_number == season_number
-            and not episode.on_disk
-            and episode.air_date_utc is not None and episode.air_date_utc <= now
+            and not episode.on_disk and episode.has_aired(now)
         })
         if missing:
             sonarr.search_episodes(missing)

@@ -1,3 +1,4 @@
+from datetime import datetime
 from json import JSONDecodeError
 
 import httpx
@@ -50,6 +51,9 @@ class Episode(BaseModel):
     @property
     def on_disk(self) -> bool:
         return self.has_file or self.file_id > 0
+
+    def has_aired(self, now: datetime) -> bool:
+        return self.air_date_utc is not None and self.air_date_utc <= now
 
 
 class SeriesLookup(SeriesIdentity):

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 
 from app.schemas.tmdb import normalize_rating, parse_year, poster_url
 
@@ -45,6 +45,14 @@ class EpisodeCounts(BaseModel):
     total: int
     monitored: int | None
     on_disk: int
+    missing_aired: int
+    unaired: int
+
+
+class NextEpisode(BaseModel):
+    season_number: int
+    episode_number: int | None = None
+    air_date_utc: AwareDatetime
 
 
 class SeriesSeason(BaseModel):
@@ -69,3 +77,4 @@ class SeriesDetail(BaseModel):
     library_status: LibraryStatus
     sonarr_monitored: bool | None = None
     monitor_new_items: str | None = None
+    next_episode: NextEpisode | None = None
