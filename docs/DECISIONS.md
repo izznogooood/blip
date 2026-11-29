@@ -24,7 +24,7 @@ Index (grep to the ADR you need; don't read the whole file):
 - ADR-020 — Scheduled Radarr backlog search: in-app asyncio loop, random-phase runs
 - ADR-021 — Radarr missing-movies search: client-side filter with MoviesSearch
 - ADR-022 — Sonarr settings in an independent singleton table
-- ADR-023 — Shared Import Issues count uses the grouped queue results
+- ADR-023 — Shared Import Issues count uses the grouped queue results (updated by ADR-031)
 - ADR-024 — TMDB cache keys include the media type
 - ADR-025 — Sonarr series identity uses the exact TVDB ID
 - ADR-026 — Sonarr add applies explicit season flags
@@ -32,6 +32,7 @@ Index (grep to the ADR you need; don't read the whole file):
 - ADR-028 — Release previews verify queue identity against grab history and library targets
 - ADR-029 — Replacement attempts persist before sending Radarr mutations
 - ADR-030 — Sonarr replacement confirmations bind the reviewed pack scope
+- ADR-031 — Render the Import Issues badge from a server snapshot
 
 ## ADR-001: Backend-first architecture
 
@@ -350,3 +351,11 @@ Sonarr grab history can change while the queue rows stay the same. Rebuild
 the digest on confirmation before claiming the download. Persist the episode
 IDs in the existing replacement record and recheck them after Sonarr
 acknowledges removal or when a search is retried.
+
+## ADR-031 — Render the Import Issues badge from a server snapshot
+
+A background task reads the configured queues at startup and about once a
+minute. Full pages render the latest count in HTML, and browser refreshes read
+the same snapshot from `/downloads/count`. During startup the badge shows
+`?` and checks again shortly. The Import Issues page still loads live queue
+details and uses those results for its initial badge.

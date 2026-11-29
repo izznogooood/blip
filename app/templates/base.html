@@ -1,6 +1,20 @@
+{% set badge_count = download_issue_count | default(request.app.state.download_issue_count) %}
 {% macro download_badge() -%}
-<span data-downloads-badge hidden class="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-xs font-semibold text-slate-900">
-  <span aria-hidden="true"></span><span class="sr-only"></span>
+{%- if badge_count is none or badge_count.state == 'unavailable' -%}
+  {%- set display = '?' -%}
+  {%- set description = 'Import issue count unavailable.' -%}
+{%- else -%}
+  {%- set label = '1 import issue' if badge_count.count == 1 else badge_count.count ~ ' import issues' -%}
+  {%- if badge_count.state == 'partial' -%}
+    {%- set display = badge_count.count ~ '+' -%}
+    {%- set description = 'At least ' ~ label ~ '. Some queues are unavailable.' -%}
+  {%- else -%}
+    {%- set display = badge_count.count -%}
+    {%- set description = label -%}
+  {%- endif -%}
+{%- endif -%}
+<span data-downloads-badge title="{{ description }}" class="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-xs font-semibold text-slate-900">
+  <span aria-hidden="true">{{ display }}</span><span class="sr-only">{{ description }}</span>
 </span>
 {%- endmacro %}
 {% macro discovery_links(mobile=false) %}
@@ -212,7 +226,7 @@
   </main>
 
   <script src="{{ url_for('static', path='app.js') }}"
-    {% if download_issue_count is defined %}data-downloads-count='{{ download_issue_count | tojson }}'{% endif %}></script>
+    {% if badge_count is none %}data-downloads-pending{% endif %}></script>
 </body>
 
 </html>

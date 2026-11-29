@@ -2,13 +2,14 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, Self
 
 import httpx
 from pydantic import BaseModel, Field
 
 from app.clients.radarr_client import RadarrClient
 from app.clients.sonarr_client import SonarrClient
+from app.services.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +176,18 @@ class DownloadsService:
     def __init__(self, radarr: RadarrClient | None, sonarr: SonarrClient | None = None) -> None:
         self._radarr = radarr
         self._sonarr = sonarr
+
+    @classmethod
+    def from_settings(cls, settings: SettingsService) -> Self:
+        movie_settings = settings.resolve()
+        series_settings = settings.resolve_sonarr()
+        radarr = None
+        sonarr = None
+        if movie_settings.radarr_base_url and movie_settings.radarr_api_key:
+            radarr = RadarrClient(movie_settings.radarr_base_url, movie_settings.radarr_api_key)
+        if series_settings.base_url and series_settings.api_key:
+            sonarr = SonarrClient(series_settings.base_url, series_settings.api_key)
+        return cls(radarr, sonarr)
 
     def client_for(self, provider: str) -> RadarrClient | SonarrClient | None:
         if provider == "radarr":

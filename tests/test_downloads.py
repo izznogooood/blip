@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from collections.abc import Callable
@@ -12,10 +13,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app.clients.radarr_client import RadarrClient
 from app.clients.sonarr_client import SonarrClient
+from app import main
 from app.core import database
-from app.main import create_app
+from app.main import create_app, refresh_download_issue_count
 from app.models.release_replacement import ReleaseReplacement
 from app.schemas.settings import ResolvedSettings, ResolvedSonarrSettings
+from app.services import downloads_service
 from app.web import downloads_routes, routes
 
 RADARR_KEY = "fixture-api-key"
@@ -51,15 +54,17 @@ def downloads_client(monkeypatch: pytest.MonkeyPatch, tmp_path):
         app.dependency_overrides[downloads_routes.get_settings_service] = SettingsStub
         app.dependency_overrides[routes.get_movie_service] = lambda: None
 
-        def make_radarr_client(base_url: str, api_key: str) -> RadarrClient:
-            return RadarrClient(base_url, api_key, transport=httpx.MockTransport(handler))
+        class MockRadarrClient(RadarrClient):
+            def __init__(self, base_url: str, api_key: str) -> None:
+                super().__init__(base_url, api_key, transport=httpx.MockTransport(handler))
 
-        monkeypatch.setattr(downloads_routes, "RadarrClient", make_radarr_client)
+        monkeypatch.setattr(downloads_service, "RadarrClient", MockRadarrClient)
         if sonarr_handler is not None:
-            def make_sonarr_client(base_url: str, api_key: str) -> SonarrClient:
-                return SonarrClient(base_url, api_key, transport=httpx.MockTransport(sonarr_handler))
+            class MockSonarrClient(SonarrClient):
+                def __init__(self, base_url: str, api_key: str) -> None:
+                    super().__init__(base_url, api_key, transport=httpx.MockTransport(sonarr_handler))
 
-            monkeypatch.setattr(downloads_routes, "SonarrClient", make_sonarr_client)
+            monkeypatch.setattr(downloads_service, "SonarrClient", MockSonarrClient)
         return TestClient(app)
 
     yield make_client
@@ -214,14 +219,10 @@ def test_sonarr_season_pack_groups_episodes_and_reasons_across_pages(downloads_c
 
     with downloads_client(radarr, sonarr_handler=sonarr) as client:
         response = client.get("/downloads")
-        assert requested == [1, 2]
-        count = client.get("/downloads/count")
 
     assert response.status_code == 200
-    assert requested == [1, 2, 1, 2]
-    assert count.json() == {"state": "ready", "count": 2}
-    assert count.headers["Cache-Control"] == "no-store"
-    assert 'data-downloads-count=\'{"count": 2, "state": "ready"}\'' in response.text
+    assert requested == [1, 2]
+    assert response.text.count('<span aria-hidden="true">2</span>') == 2
     assert response.text.count("Season pack &lt;release&gt;") == 1
     assert "Movie sharing the download ID" in response.text
     assert "Example &lt;series&gt;" in response.text
@@ -271,24 +272,22 @@ def test_downloads_keeps_the_other_provider_available(downloads_client, caplog, 
 
     with downloads_client(handler, sonarr_handler=handler) as client:
         response = client.get("/downloads")
-        count = client.get("/downloads/count")
 
     other_provider = "Radarr" if offline_provider == "Sonarr" else "Sonarr"
     assert response.status_code == 200
     assert f"Could not load the {offline_provider} queue." in response.text
     assert f"{other_provider} release" in response.text
-    assert count.json() == {"state": "partial", "count": 1}
+    assert response.text.count('<span aria-hidden="true">1+</span>') == 2
     for key in (RADARR_KEY, SONARR_KEY):
         assert key not in response.text
-        assert key not in count.text
         assert key not in caplog.text
 
 
 @pytest.mark.parametrize(
-    ("configured", "offline", "state", "count"),
-    [(False, False, "unavailable", None), (True, True, "unavailable", None), (True, False, "ready", 0)],
+    ("configured", "offline", "display"),
+    [(False, False, "?"), (True, True, "?"), (True, False, "0")],
 )
-def test_download_count_distinguishes_unavailable_from_empty(downloads_client, configured, offline, state, count):
+def test_download_count_distinguishes_unavailable_from_empty(downloads_client, configured, offline, display):
     def radarr(request: httpx.Request) -> httpx.Response:
         assert configured
         if offline:
@@ -296,26 +295,59 @@ def test_download_count_distinguishes_unavailable_from_empty(downloads_client, c
         return httpx.Response(200, json={"totalRecords": 0, "records": []})
 
     with downloads_client(radarr, configured=configured) as client:
-        response = client.get("/downloads/count")
+        response = client.get("/downloads")
 
     assert response.status_code == 200
-    assert response.json() == {"state": state, "count": count}
+    assert response.text.count(f'<span aria-hidden="true">{display}</span>') == 2
 
 
-def test_movies_has_a_count_badge_in_both_navigation_layouts(downloads_client):
-    def unexpected_queue_request(request: httpx.Request) -> httpx.Response:
-        pytest.fail("Movies should load independently of the queue")
+def test_movies_renders_the_background_count_in_both_navigation_layouts(downloads_client, monkeypatch):
+    requests = []
+    release_queue = Event()
 
-    with downloads_client(unexpected_queue_request, sonarr_handler=unexpected_queue_request) as client:
+    def radarr(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        assert release_queue.wait(timeout=5)
+        return httpx.Response(200, json={"totalRecords": 1, "records": [{
+            "status": "completed", "trackedDownloadState": "importBlocked",
+            "trackedDownloadStatus": "error",
+        }]})
+
+    client = downloads_client(radarr)
+    settings_stub = client.app.dependency_overrides[downloads_routes.get_settings_service]
+    monkeypatch.setattr(main, "SettingsService", lambda session: settings_stub())
+    monkeypatch.setattr(main, "refresh_download_issue_count", refresh_download_issue_count)
+
+    async def wait_for_count():
+        async with asyncio.timeout(2):
+            while client.app.state.download_issue_count is None:
+                await asyncio.sleep(0.001)
+
+    with client:
+        try:
+            cold_count = client.get("/downloads/count")
+            assert cold_count.json() == {"state": "unavailable", "count": None}
+            assert cold_count.headers["Retry-After"] == "2"
+            cold_page = client.get("/")
+            assert '<span aria-hidden="true">?</span>' in cold_page.text
+            assert "data-downloads-pending" in cold_page.text
+        finally:
+            release_queue.set()
+        client.portal.call(wait_for_count)
         response = client.get("/")
+        count = client.get("/downloads/count")
 
     assert response.status_code == 200
+    assert requests == ["/api/v3/queue"]
+    assert count.json() == {"state": "ready", "count": 1}
+    assert count.headers["Cache-Control"] == "no-store"
     desktop, mobile = response.text.split("</nav>", maxsplit=1)
     for layout in (desktop, mobile):
         assert layout.count('href="/downloads"') == 1
         assert layout.count("data-downloads-badge") == 1
         assert "Import Issues<span data-downloads-badge" in layout
-    assert "data-downloads-count=" not in response.text
+        assert '<span aria-hidden="true">1</span>' in layout
+    assert "data-downloads-pending" not in response.text
     assert response.text.count("/static/app.js") == 1
 
 

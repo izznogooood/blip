@@ -20,7 +20,6 @@
       badge.firstElementChild.textContent = display;
       badge.lastElementChild.textContent = description;
       badge.title = description;
-      badge.hidden = false;
     }
   }
 
@@ -38,6 +37,8 @@
     try {
       const response = await fetch('/downloads/count');
       if (!response.ok) throw new Error('Could not load the import issue count');
+      const retryAfter = Number(response.headers.get('Retry-After'));
+      if (retryAfter > 0) nextRefresh = Date.now() + retryAfter * 1000;
       renderCount(await response.json());
     } catch {
       renderCount({ state: 'unavailable', count: null });
@@ -47,9 +48,7 @@
     }
   }
 
-  const initialCount = document.currentScript.dataset.downloadsCount;
-  if (initialCount) {
-    renderCount(JSON.parse(initialCount));
+  if (!document.currentScript.hasAttribute('data-downloads-pending')) {
     nextRefresh = Date.now() + refreshInterval;
   }
   document.addEventListener('visibilitychange', scheduleRefresh);

@@ -6,8 +6,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
-from app.clients.radarr_client import RadarrClient
-from app.clients.sonarr_client import SonarrClient
 from app.core.database import get_session
 from app.services.downloads_service import DownloadIssueCount, DownloadsService, Provider, ReleaseReview
 from app.services.replacement_service import ReleaseReplacementService
@@ -21,24 +19,10 @@ NO_STORE = {"Cache-Control": "no-store"}
 DIGEST_PATTERN = r"^[0-9a-f]{64}$"
 
 
-def get_radarr_client(
-    settings: SettingsService = Depends(get_settings_service),
-) -> RadarrClient | None:
-    resolved = settings.resolve()
-    if resolved.radarr_base_url and resolved.radarr_api_key:
-        return RadarrClient(resolved.radarr_base_url, resolved.radarr_api_key)
-    return None
-
-
 def get_downloads_service(
     settings: SettingsService = Depends(get_settings_service),
-    radarr: RadarrClient | None = Depends(get_radarr_client),
 ) -> DownloadsService:
-    sonarr_settings = settings.resolve_sonarr()
-    sonarr = None
-    if sonarr_settings.base_url and sonarr_settings.api_key:
-        sonarr = SonarrClient(sonarr_settings.base_url, sonarr_settings.api_key)
-    return DownloadsService(radarr, sonarr)
+    return DownloadsService.from_settings(settings)
 
 
 def get_replacements(
@@ -59,18 +43,19 @@ def downloads_page(
             "app_name": "Blip",
             "downloads": downloads.radarr,
             "sonarr_downloads": downloads.sonarr,
-            "download_issue_count": downloads.summary().model_dump(),
+            "download_issue_count": downloads.summary(),
         }
     )
 
 
 @router.get("/downloads/count")
-def downloads_count(
-    response: Response,
-    service: DownloadsService = Depends(get_downloads_service),
-) -> DownloadIssueCount:
+async def downloads_count(request: Request, response: Response) -> DownloadIssueCount:
     response.headers["Cache-Control"] = "no-store"
-    return service.import_issues().summary()
+    count = request.app.state.download_issue_count
+    if count is None:
+        response.headers["Retry-After"] = "2"
+        return DownloadIssueCount(state="unavailable", count=None)
+    return count
 
 
 def _render_review(
