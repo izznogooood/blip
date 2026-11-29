@@ -445,3 +445,52 @@ def test_run_search_now_triggers_when_configured(
     assert called == [True]
     with client._factory() as s:
         assert SearchScheduleService(s).get().last_result == "ok"
+
+
+@pytest.mark.parametrize("destination", [
+    "https://sonarr.test",
+    "http://other.test",
+    "http://sonarr.test:8989",
+])
+def test_sonarr_origin_change_requires_an_explicit_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, destination: str
+) -> None:
+    def sonarr_response(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "sonarr.test"
+        assert request.url.port is None
+        assert request.url.scheme == "http"
+        assert request.headers["X-Api-Key"] == "dummy-key"
+        if request.url.path.endswith("/system/status"):
+            return httpx.Response(200, json={"appName": "Sonarr"})
+        return httpx.Response(200, json=[])
+
+    transport = httpx.MockTransport(sonarr_response)
+    monkeypatch.setattr(
+        "app.services.settings_service.SonarrClient",
+        lambda url, key: SonarrClient(url, key, transport=transport),
+    )
+    save_path = "/settings/sonarr"
+    assert client.post(save_path, data={
+        "sonarr_base_url": "http://sonarr.test",
+        "sonarr_api_key": "dummy-key",
+    }, follow_redirects=False).status_code == 303
+
+    for path, status in [(save_path, 400), (f"{save_path}/test", 200), (f"{save_path}/options", 200)]:
+        response = client.post(path, data={"sonarr_base_url": destination, "sonarr_api_key": " "})
+        assert response.status_code == status
+        assert "Enter a Sonarr API key when changing the scheme, host, or port." in response.text
+        assert "dummy-key" not in response.text
+
+    same_origin = {"sonarr_base_url": "http://SONARR.test:80/tv"}
+    assert client.post(f"{save_path}/test", data=same_origin).text == "Connected to Sonarr."
+    assert "Enter a Sonarr API key" not in client.post(f"{save_path}/options", data=same_origin).text
+    assert client.post(save_path, data=same_origin, follow_redirects=False).status_code == 303
+
+    assert client.post(save_path, data={
+        "sonarr_base_url": destination,
+        "sonarr_api_key": "replacement-key",
+    }, follow_redirects=False).status_code == 303
+    with client._factory() as session:
+        resolved = SettingsService(session).resolve_sonarr()
+        assert resolved.base_url == destination
+        assert resolved.api_key == "replacement-key"

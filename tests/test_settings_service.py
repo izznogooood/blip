@@ -9,7 +9,7 @@ from app.core.database import Base
 from app.main import app
 from app.models.settings import AppSettings  # noqa: F401  registers the table
 from app.models.sonarr_settings import SonarrSettings
-from app.services.settings_service import SettingsService
+from app.services.settings_service import SettingsService, SonarrAPIKeyRequired
 
 
 @pytest.fixture
@@ -109,20 +109,42 @@ def test_sonarr_connection_uses_database_then_environment(
     assert service.resolve_sonarr().base_url == "http://env:8989"
     assert service.resolve_sonarr().api_key == "env-key"
 
-    service.save_sonarr_settings(" http://stored:8989 ", " ")
-    assert service.resolve_sonarr().base_url == "http://stored:8989"
+    with pytest.raises(SonarrAPIKeyRequired):
+        service.save_sonarr_settings(" http://stored:8989 ", " ")
+    assert service.resolve_sonarr().base_url == "http://env:8989"
     assert service.resolve_sonarr().api_key == "env-key"
 
     service.save_sonarr_settings("http://stored:8989", " stored-key ", defaults=("/tv", 4))
     row = service.get_sonarr_row()
-    service.save_sonarr_settings(" ", " ")
+    with pytest.raises(SonarrAPIKeyRequired):
+        service.save_sonarr_settings(" ", " ")
+    service.save_sonarr_settings(" http://STORED:8989/tv ", " ")
 
     resolved = service.resolve_sonarr()
-    assert resolved.base_url == "http://env:8989"
+    assert resolved.base_url == "http://STORED:8989/tv"
     assert resolved.api_key == "stored-key"
     assert resolved.default_root_folder == "/tv"
     assert resolved.default_quality_profile_id == 4
     assert session.scalars(select(SonarrSettings)).all() == [row]
+
+
+def test_sonarr_environment_key_stays_at_environment_origin(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SONARR_BASE_URL", "http://env:8989")
+    monkeypatch.setenv("SONARR_API_KEY", "dummy-env-key")
+    session.add(SonarrSettings(id=1, base_url="http://old:8989"))
+    session.commit()
+    service = SettingsService(session, env=_env())
+
+    assert service.resolve_sonarr().api_key is None
+
+    row = service.get_sonarr_row()
+    assert row is not None
+    row.base_url = "http://ENV:8989/tv"
+    session.commit()
+
+    assert service.resolve_sonarr().api_key == "dummy-env-key"
 
 
 def test_sonarr_defaults_override_environment_until_cleared(session: Session, monkeypatch) -> None:

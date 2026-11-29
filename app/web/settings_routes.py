@@ -17,7 +17,7 @@ from app.services.search_schedule_service import (
     SCHEDULE_OPTIONS,
     SearchScheduleService,
 )
-from app.services.settings_service import SettingsService
+from app.services.settings_service import SettingsService, SonarrAPIKeyRequired
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +193,7 @@ def save_settings(
     return RedirectResponse("/settings?saved=true", status_code=303)
 
 
-@router.post("/settings/sonarr")
+@router.post("/settings/sonarr", response_class=HTMLResponse, response_model=None)
 def save_sonarr_settings(
     sonarr_base_url: str = Form(""),
     sonarr_api_key: str = Form(""),
@@ -201,12 +201,15 @@ def save_sonarr_settings(
     sonarr_default_quality_profile_id: int | None = Form(None),
     sonarr_defaults_included: bool = Form(False),
     service: SettingsService = Depends(get_settings_service),
-) -> RedirectResponse:
+) -> HTMLResponse | RedirectResponse:
     # The combined form includes this marker even when both defaults are cleared.
     defaults = None
     if sonarr_defaults_included:
         defaults = (sonarr_default_root_folder, sonarr_default_quality_profile_id)
-    service.save_sonarr_settings(sonarr_base_url, sonarr_api_key, defaults=defaults)
+    try:
+        service.save_sonarr_settings(sonarr_base_url, sonarr_api_key, defaults=defaults)
+    except SonarrAPIKeyRequired as exc:
+        return HTMLResponse(str(exc), status_code=400)
     return RedirectResponse("/settings?sonarr_saved=true#sonarr", status_code=303)
 
 
