@@ -45,6 +45,10 @@ Use the lightweight path by default. Use the milestone path for planned mileston
 
 ### Both paths
 
+When a feature or fix commit completes a GitHub issue, include `Fixes #<issue-number>` in the commit message body. If the change is squash-merged, carry that line into the final squash commit message so GitHub closes the issue when the commit reaches the default branch.
+
+`dev` is the test build and merges to `master` (the default branch) only at release, so `Fixes` won't close issues until then. After pushing a fix to `dev`, label the issue: `gh issue edit <n> --add-label fixed-in-dev`. Leave it open. If a fix commit lacks a `Fixes` line, comment the commit hash on the issue and add `Fixes #<n>` to the dev→master PR body.
+
 For a new architectural choice, add a short ADR (≤10 lines) to docs/DECISIONS.md
 and a one-line entry to its index.
 
