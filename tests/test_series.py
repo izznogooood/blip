@@ -346,6 +346,7 @@ def _season_tmdb(request: httpx.Request) -> httpx.Response:
     })
 
 
+@pytest.mark.parametrize("series_type", ["daily", "standard", None])
 @pytest.mark.parametrize(
     ("action", "future", "selected", "default_profile_id", "profile_id"),
     [
@@ -357,10 +358,11 @@ def _season_tmdb(request: httpx.Request) -> httpx.Response:
 )
 def test_add_series_seasons(
     browse: Callable, action: str, future: bool, selected: list[int],
-    default_profile_id: int | None, profile_id: int | None,
+    default_profile_id: int | None, profile_id: int | None, series_type: str | None,
 ) -> None:
     calls = []
     library = []
+    type_field = {"seriesType": series_type} if series_type is not None else {}
 
     def sonarr(request: httpx.Request) -> httpx.Response:
         assert request.headers["X-Api-Key"] == _SONARR_KEY
@@ -370,6 +372,7 @@ def test_add_series_seasons(
             payload = loads(request.content)
             assert payload == {
                 "tvdbId": 200, "title": "Exact Show", "rootFolderPath": "/tv",
+                **type_field,
                 "qualityProfileId": profile_id or default_profile_id, "seasonFolder": True, "monitored": True,
                 "monitorNewItems": "all" if future else "none",
                 "seasons": [
@@ -393,9 +396,12 @@ def test_add_series_seasons(
         assert request.url.params["term"] == "tvdb:200"
         exact = {
             "tvdbId": 200, "title": "Exact Show",
+            **type_field,
             "seasons": [{"seasonNumber": number, "monitored": True} for number in (1, 0, 4)],
         }
-        return httpx.Response(200, json=[{"tvdbId": 100, "title": "Wrong Show"}, exact])
+        return httpx.Response(200, json=[
+            {"tvdbId": 100, "title": "Wrong Show", "seriesType": "anime"}, exact,
+        ])
 
     client = browse(_season_tmdb, sonarr, quality_profile_id=default_profile_id)
     detail = client.get("/series/43?query=exact")

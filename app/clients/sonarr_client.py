@@ -52,6 +52,7 @@ class Episode(BaseModel):
 
 class SeriesLookup(SeriesIdentity):
     title: str = ""
+    series_type: str | None = Field(None, alias="seriesType")
     seasons: list[Season] = Field(default_factory=list)
 
 

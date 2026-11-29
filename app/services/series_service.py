@@ -163,6 +163,8 @@ class SeriesService:
             ],
             "addOptions": {"monitor": "skip", "searchForMissingEpisodes": search},
         }
+        if match.series_type is not None:
+            payload["seriesType"] = match.series_type
         try:
             sonarr.add_series(payload)
         except httpx.HTTPStatusError as exc:
