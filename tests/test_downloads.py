@@ -357,7 +357,14 @@ def review_link(response: httpx.Response, provider: str) -> str:
     return match[1]
 
 
-def test_review_pack_uses_queue_and_grab_history_across_pages(downloads_client):
+@pytest.mark.parametrize(("grab_title", "eligible"), [
+    ("Example <release>", True),
+    ("Example <release>.MKV", True),
+    ("Example <release>.nzb", True),
+    ("Example <release>.other", False),
+    ("Different <release>.mkv", False),
+])
+def test_review_pack_uses_queue_and_grab_history_across_pages(downloads_client, grab_title, eligible):
     pack = {
         "downloadId": "pack-hash", "title": "Example <release>", "status": "completed",
         "trackedDownloadState": "importBlocked", "seriesId": 7,
@@ -382,7 +389,8 @@ def test_review_pack_uses_queue_and_grab_history_across_pages(downloads_client):
             assert request.url.params["downloadId"] == "pack-hash"
             assert request.url.params["eventType"] == "1"
             return httpx.Response(200, json={"totalRecords": 3, "page": page, "records": [{
-                "downloadId": "pack-hash", "sourceTitle": pack["title"], "eventType": "grabbed",
+                "downloadId": "pack-hash", "sourceTitle": grab_title if page == 2 else pack["title"],
+                "eventType": "grabbed",
                 "id": page, "seriesId": 7, "episodeId": page,
             }]})
         if path == "/api/v3/series/7":
@@ -402,6 +410,11 @@ def test_review_pack_uses_queue_and_grab_history_across_pages(downloads_client):
         review = client.get(review_link(issues, "sonarr"))
         assert review.status_code == 200
         assert review.headers["Cache-Control"] == "no-store"
+        if not eligible:
+            assert "Could not match this download to its grab history" in review.text
+            assert "Confirm replacement" not in review.text
+            assert requested[-1] == ("/api/v3/history", 3)
+            return
         assert "Example &lt;series&gt;" in review.text
         assert "S01E01, S01E02, S01E03" in review.text
         assert "S01E04" not in review.text

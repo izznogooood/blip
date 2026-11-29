@@ -15,6 +15,19 @@ logger = logging.getLogger(__name__)
 
 Provider = Literal["radarr", "sonarr"]
 
+# Suffixes Sonarr v4's Parser.RemoveFileExtension can remove from queue titles.
+_SONARR_QUEUE_EXTENSIONS = frozenset({
+    "3gp", "asf", "asx", "avc", "avi", "bin", "bivx", "dat", "divx", "dv", "fli", "flv",
+    "ifo", "img", "iso", "m2ts", "m2v", "m3u", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg",
+    "nrg", "nsv", "nuv", "nzb", "ogm", "ogv", "par2", "pva", "qt", "rm", "rmvb", "strm",
+    "svq3", "ts", "ty", "viv", "vob", "vp3", "webm", "wmv", "wpl", "wtv", "xvid",
+})
+
+
+def _sonarr_queue_title(source_title: str) -> str:
+    title, _, extension = source_title.rpartition(".")
+    return title if extension.lower() in _SONARR_QUEUE_EXTENSIONS else source_title
+
 
 class _StatusMessage(BaseModel):
     title: str | None = None
@@ -292,7 +305,8 @@ class DownloadsService:
         )
         if not grabs or any(
             grab.download_id != download_id or grab.event_type != "grabbed"
-            or grab.source_title != anchor.title
+            or (grab.source_title != anchor.title
+                and (provider != "sonarr" or _sonarr_queue_title(grab.source_title) != anchor.title))
             or (anchor.download_client and grab.download_client_name
                 and grab.download_client_name != anchor.download_client)
             for grab in grabs
