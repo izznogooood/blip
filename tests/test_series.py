@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from json import loads
+import re
 
 import httpx
 import pytest
@@ -507,6 +508,20 @@ def library_show() -> dict:
     }
 
 
+def _assert_season_monitoring(html: str, season_name: str, number: int, monitored: bool) -> None:
+    row = next(row for row in html.split("<li ")[1:] if f'name="season_number" value="{number}"' in row)
+    row = row.split("</li>")[0]
+    state = "Season monitored" if monitored else "Season unmonitored"
+    label = "Stop monitoring" if monitored else "Monitor"
+    action = "unmonitor" if monitored else "monitor"
+    assert f">{state}</span>" in row
+    button = re.search(rf'<button [^>]*value="{action}"[^>]*>([^<]*)</button>', row)
+    assert button is not None
+    assert f'aria-label="{label} {season_name}"' in button.group(0)
+    assert button.group(1) == label
+    assert "aria-pressed" not in row
+
+
 @pytest.mark.parametrize("status", [200, 503])
 def test_series_detail_episode_counts(
     browse: Callable, library_show: dict, status: int, caplog: pytest.LogCaptureFixture,
@@ -540,7 +555,7 @@ def test_series_detail_episode_counts(
     assert response.status_code == 200
     assert episode_requests == [{"seriesId": "9"}]
     assert "Series monitoring is paused in Sonarr." in response.text
-    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text
+    _assert_season_monitoring(response.text, "Season 4", 4, False)
     assert 'aria-label="Search Season 4 for missing episodes"' in response.text
     if status == 200:
         assert "10/10 episodes monitored" in response.text
@@ -593,10 +608,9 @@ def test_save_series_monitoring_merges_fresh_sonarr_settings(
     opened = client.get("/series/43?query=exact")
     initial_future = "monitored" if action == "unmonitor-future" else "unmonitored"
     assert f"Future seasons {initial_future}" in opened.text
-    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in opened.text
-    assert ">Unmonitored</button>" in opened.text
+    _assert_season_monitoring(opened.text, "Season 4", 4, False)
     assert 'aria-label="Search Season 5 for missing episodes"' in opened.text
-    assert 'aria-label="Monitor Season 1" aria-pressed="true"' in opened.text
+    _assert_season_monitoring(opened.text, "Season 1", 1, True)
 
     # Changes in Sonarr after Blip rendered the page. The list response is still stale.
     library_show["path"] = "/other/Exact Show"
@@ -625,12 +639,11 @@ def test_save_series_monitoring_merges_fresh_sonarr_settings(
     assert "Monitoring preferences saved." in reopened.text
     saved_future = "monitored" if expected["monitorNewItems"] == "all" else "unmonitored"
     assert f"Future seasons {saved_future}" in reopened.text
-    assert 'aria-label="Monitor Season 1" aria-pressed="false"' in reopened.text
+    _assert_season_monitoring(reopened.text, "Season 1", 1, False)
     if season_number == 4:
-        assert 'aria-label="Monitor Season 4" aria-pressed="true"' in reopened.text
-        assert ">Monitored</button>" in reopened.text
+        _assert_season_monitoring(reopened.text, "Season 4", 4, True)
     if season_number == 0:
-        assert 'aria-label="Monitor Specials" aria-pressed="false"' in reopened.text
+        _assert_season_monitoring(reopened.text, "Specials", 0, False)
     assert client.post("/series/43/manage", data=form, follow_redirects=False).status_code == 303
     assert len(puts) == 1
 
@@ -653,7 +666,7 @@ def test_failed_monitoring_save_shows_actual_flags(
     response = client.post("/series/43/manage", data={"action": "monitor", "season_number": 4})
     assert response.status_code == 502
     assert "Could not save monitoring preferences in Sonarr" in response.text
-    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text
+    _assert_season_monitoring(response.text, "Season 4", 4, False)
     assert "Monitoring preferences saved." not in response.text
     assert _SONARR_KEY not in response.text + caplog.text
 
@@ -707,4 +720,4 @@ def test_season_search_only_sends_missing_aired_episode_ids(
         assert response.status_code == 200
         assert posts == []
         assert "There are no missing aired episodes in this season." in response.text
-    assert 'aria-label="Monitor Season 4" aria-pressed="false"' in response.text
+    _assert_season_monitoring(response.text, "Season 4", 4, False)

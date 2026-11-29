@@ -73,6 +73,9 @@
           </div>
           <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
             {% set counts = season.sonarr_counts %}
+            {% if season.monitored is not none %}
+            <span class="rounded-md border px-2 {{ 'border-emerald-500/50 bg-emerald-900/50 text-emerald-200' if season.monitored else 'border-slate-600 text-slate-300' }}">{{ "Season monitored" if season.monitored else "Season unmonitored" }}</span>
+            {% endif %}
             {% if counts is not none and counts.total %}
             {% set unit = "episode" if counts.total == 1 else "episodes" %}
             <span class="text-slate-300">{% if counts.monitored is none %}Episode monitoring unavailable{% else %}{{ counts.monitored }}/{{ counts.total }} {{ unit }} monitored{% endif %}</span>
@@ -89,9 +92,10 @@
         {% if season.monitored is not none %}
         <form method="post" action="{{ manage_url }}" class="mt-2 flex flex-wrap gap-2 text-sm sm:mt-0 sm:flex-nowrap sm:justify-end">
           <input type="hidden" name="season_number" value="{{ season.number }}" />
+          {% set monitor_label = "Stop monitoring" if season.monitored else "Monitor" %}
           <button type="submit" name="action" value="{{ 'unmonitor' if season.monitored else 'monitor' }}"
-                  aria-label="Monitor {{ season.name }}" aria-pressed="{{ 'true' if season.monitored else 'false' }}"
-                  class="min-w-[7.5rem] rounded-md border px-3 py-1.5 {{ 'border-emerald-500/50 bg-emerald-900/50 text-emerald-200 hover:bg-emerald-900' if season.monitored else 'border-slate-600 text-slate-300 hover:bg-slate-700' }}">{{ "Monitored" if season.monitored else "Unmonitored" }}</button>
+                  aria-label="{{ monitor_label }} {{ season.name }}"
+                  class="min-w-[9rem] rounded-md bg-slate-700 px-3 py-1.5 hover:bg-slate-600">{{ monitor_label }}</button>
           <button type="submit" name="action" value="search" aria-label="Search {{ season.name }} for missing episodes"
                   class="rounded-md bg-blue-600 px-3 py-1.5 hover:bg-blue-500">Search missing</button>
         </form>
