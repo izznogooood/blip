@@ -291,9 +291,10 @@ class DownloadsService:
         )
         if not grabs or any(
             grab.download_id != download_id or grab.event_type != "grabbed"
-            or grab.source_title != anchor.title for grab in grabs
+            or grab.source_title != anchor.title
             or (anchor.download_client and grab.download_client_name
                 and grab.download_client_name != anchor.download_client)
+            for grab in grabs
         ):
             review.ineligible_reason = "Could not match this download to its grab history."
             return review

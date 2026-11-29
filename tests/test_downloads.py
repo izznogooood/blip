@@ -493,6 +493,8 @@ class MovieReplacementFixture:
         self.has_file = False
         self.removed = False
         self.extra_queue_rows = []
+        self.grab_client = "Client A"
+        self.issue["downloadClient"] = "Client A"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         method, path = request.method, request.url.path
@@ -506,6 +508,7 @@ class MovieReplacementFixture:
             return httpx.Response(200, json={"totalRecords": 1, "records": [{
                 "downloadId": self.issue["downloadId"], "movieId": 5,
                 "sourceTitle": "Movie release", "eventType": "grabbed",
+                "data": {"downloadClientName": self.grab_client},
             }]})
         if (method, path) == ("GET", MOVIE):
             return httpx.Response(200, json={"id": 5, "title": "Library movie", "hasFile": self.has_file})
@@ -547,6 +550,7 @@ class PackReplacementFixture:
         self.searches = []
         self.removed = False
         self.grab_ids = [1, 2, 3, 4]
+        self.grab_client = "Client A"
         self.files = {1}
         self.files_after_removal = {1, 2}
         self.search_status = 201
@@ -563,6 +567,7 @@ class PackReplacementFixture:
             return httpx.Response(200, json={"totalRecords": 2, "page": page, "records": [{
                 "id": 20 + page, "episodeId": page + 1, "seriesId": 7,
                 "downloadId": "pack-hash", "title": "Example pack", "status": "completed",
+                "downloadClient": "Client A",
                 "trackedDownloadState": "importBlocked", "errorMessage": "No eligible files",
             }]})
         if (method, path) == ("GET", HISTORY):
@@ -570,6 +575,7 @@ class PackReplacementFixture:
             return httpx.Response(200, json={"totalRecords": len(self.grab_ids), "page": page, "records": [{
                 "downloadId": "pack-hash", "sourceTitle": "Example pack", "eventType": "grabbed",
                 "seriesId": 7, "episodeId": self.grab_ids[page - 1],
+                "data": {"downloadClientName": self.grab_client if page == 2 else "Client A"},
             }]})
         if (method, path) == ("GET", self.series_path):
             return httpx.Response(200, json={"id": 7, "tvdbId": 70, "title": "Example series"})
@@ -606,6 +612,31 @@ class PackReplacementFixture:
         assert "S01E01, S01E02, S01E03, S01E04" in review.text
         self.calls.clear()
         return form_fields(review, "snapshot", "confirmation")
+
+
+@pytest.mark.parametrize("provider", ["radarr", "sonarr"])
+def test_replacement_blocks_mismatched_download_client(downloads_client, provider):
+    if provider == "radarr":
+        fixture = MovieReplacementFixture()
+        context = downloads_client(fixture)
+        replace_path = "/downloads/replace/radarr/34"
+    else:
+        fixture = PackReplacementFixture()
+        context = fixture.client(downloads_client)
+        replace_path = fixture.replace_path
+
+    with context as client:
+        link = review_link(client.get("/downloads"), provider)
+        form = form_fields(client.get(link), "snapshot", "confirmation")
+        fixture.grab_client = "Client B"
+        fixture.calls.clear()
+
+        review = client.get(link)
+        assert "Could not match this download to its grab history" in review.text
+        assert "Confirm replacement" not in review.text
+        result = client.post(replace_path, data=form)
+        assert result.status_code == 409
+        assert all(call[0] == "GET" for call in fixture.calls)
 
 
 @pytest.mark.parametrize("all_present", [False, True])
