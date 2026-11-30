@@ -8,7 +8,6 @@
     <h1 class="text-xl font-semibold">Settings</h1>
     <a href="/" class="text-sm text-slate-400 hover:text-slate-200">← Back</a>
   </div>
-  <p class="-mt-4 mb-6 text-sm text-slate-400">Blip needs TMDB plus at least one of Radarr or Sonarr.</p>
 
   {% if saved %}
   <div class="mb-6 rounded-md border border-emerald-700 bg-emerald-900/40 px-4 py-3 text-sm text-emerald-200">
@@ -16,139 +15,120 @@
   </div>
   {% endif %}
 
-  <form method="post" action="/settings" class="space-y-6">
-    {# --- TMDB --- #}
-    <div>
-      <label class="block text-sm font-medium text-slate-300 mb-1">TMDB API key</label>
-      <input
-        type="password"
-        name="tmdb_api_key"
-        autocomplete="off"
-        placeholder="{% if row and row.tmdb_api_key %}saved — leave blank to keep{% elif resolved.tmdb_api_key %}set via environment — leave blank to keep{% else %}not set{% endif %}"
-        class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
-      />
-    </div>
+  {# The TMDB/Radarr form and the Sonarr form post to different endpoints, so
+     they are siblings. The backlog-search controls below sit outside both and
+     join the main form through the form="settings-form" attribute. #}
+  <section aria-labelledby="connections-heading">
+    <h2 id="connections-heading" class="text-lg font-semibold">Connections</h2>
+    <p class="mt-1 mb-4 text-sm text-slate-400">Blip needs TMDB plus at least one of Radarr or Sonarr.</p>
 
-    {# --- Radarr connection --- #}
-    <div>
-      <label class="block text-sm font-medium text-slate-300 mb-1">Radarr base URL</label>
-      <input
-        type="text"
-        name="radarr_base_url"
-        value="{{ row.radarr_base_url if row and row.radarr_base_url else '' }}"
-        placeholder="{% if resolved.radarr_base_url and not (row and row.radarr_base_url) %}{{ resolved.radarr_base_url }} (from environment){% else %}http://192.168.1.50:7878{% endif %}"
-        class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
-      />
-    </div>
-
-    <div>
-      <label class="block text-sm font-medium text-slate-300 mb-1">Radarr API key</label>
-      <input
-        type="password"
-        name="radarr_api_key"
-        autocomplete="off"
-        placeholder="{% if row and row.radarr_api_key %}saved — leave blank to keep{% elif resolved.radarr_api_key %}set via environment — leave blank to keep{% else %}not set{% endif %}"
-        class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
-      />
-    </div>
-
-    {# --- Radarr defaults (populated from live Radarr) --- #}
-    <div class="rounded-md border border-slate-800 p-4">
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="text-sm font-semibold text-slate-200">Radarr defaults</h2>
-        <button
-          type="button"
-          hx-post="/settings/radarr-options"
-          hx-target="#radarr-options"
-          hx-swap="innerHTML"
-          hx-include="[name='radarr_base_url'],[name='radarr_api_key']"
-          hx-params="radarr_base_url,radarr_api_key"
-          class="rounded-md bg-slate-700 px-2.5 py-1 text-xs font-medium hover:bg-slate-600"
-        >
-          Reload from Radarr
-        </button>
-      </div>
-
-      <div id="radarr-options">
-        {% include "partials/settings_radarr_options.html" %}
-      </div>
-
-      <div class="mt-4">
-        <label class="block text-sm font-medium text-slate-300 mb-1">
-          Default minimum availability
-        </label>
-        <select
-          name="radarr_default_minimum_availability"
+    <form id="settings-form" method="post" action="/settings" class="space-y-4">
+      {# --- TMDB --- #}
+      <div class="rounded-md border border-slate-800 p-4">
+        <h3 class="text-sm font-semibold text-slate-200 mb-3">TMDB</h3>
+        <label class="block text-sm font-medium text-slate-300 mb-1">TMDB API key</label>
+        <input
+          type="password"
+          name="tmdb_api_key"
+          autocomplete="off"
+          placeholder="{% if row and row.tmdb_api_key %}saved — leave blank to keep{% elif resolved.tmdb_api_key %}set via environment — leave blank to keep{% else %}not set{% endif %}"
           class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
-        >
-          {% for option in minimum_availability_options %}
-          <option
-            value="{{ option }}"
-            {% if option == resolved.radarr_default_minimum_availability %}selected{% endif %}
+        />
+      </div>
+
+      {# --- Radarr --- #}
+      <div id="radarr" class="rounded-md border border-slate-800 p-4 space-y-4">
+        <h3 class="text-sm font-semibold text-slate-200">Radarr <span class="font-normal text-slate-400">(movies)</span></h3>
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">Radarr base URL</label>
+          <input
+            type="text"
+            name="radarr_base_url"
+            value="{{ row.radarr_base_url if row and row.radarr_base_url else '' }}"
+            placeholder="{% if resolved.radarr_base_url and not (row and row.radarr_base_url) %}{{ resolved.radarr_base_url }} (from environment){% else %}http://192.168.1.50:7878{% endif %}"
+            class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">Radarr API key</label>
+          <input
+            type="password"
+            name="radarr_api_key"
+            autocomplete="off"
+            placeholder="{% if row and row.radarr_api_key %}saved — leave blank to keep{% elif resolved.radarr_api_key %}set via environment — leave blank to keep{% else %}not set{% endif %}"
+            class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
+          />
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            hx-post="/settings/radarr/test"
+            hx-target="#radarr-test-result"
+            hx-swap="innerHTML"
+            hx-params="radarr_base_url,radarr_api_key"
+            hx-disabled-elt="this"
+            class="rounded-md bg-slate-700 px-4 py-2 text-sm font-medium hover:bg-slate-600 disabled:opacity-50"
           >
-            {{ option }}
-          </option>
-          {% endfor %}
-        </select>
-      </div>
-    </div>
+            Test connection
+          </button>
+          <p id="radarr-test-result" role="status" class="text-sm text-slate-300"></p>
+        </div>
 
-    {# --- Scheduled backlog search --- #}
-    <div class="rounded-md border border-slate-800 p-4">
-      <h2 class="text-sm font-semibold text-slate-200 mb-1">Scheduled backlog search</h2>
-      <p class="text-xs text-slate-400 mb-3">
-        Radarr picks up new releases passively via RSS, but it never goes back and searches
-        for movies that were uploaded before they were added. This schedule re-runs that search
-        for <strong>released</strong> movies that are still missing — movies not yet released
-        are skipped to avoid wasted indexer queries. Runs fire at a random time within the
-        period to keep indexers happy.
-      </p>
+        <div class="border-t border-slate-800 pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h4 class="text-sm font-semibold text-slate-200">Radarr defaults</h4>
+            <button
+              type="button"
+              hx-post="/settings/radarr-options"
+              hx-target="#radarr-options"
+              hx-swap="innerHTML"
+              hx-include="[name='radarr_base_url'],[name='radarr_api_key']"
+              hx-params="radarr_base_url,radarr_api_key"
+              hx-disabled-elt="this"
+              class="rounded-md bg-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-600 disabled:opacity-50"
+            >
+              Load Radarr options
+            </button>
+          </div>
 
-      <label class="block text-sm font-medium text-slate-300 mb-1">Schedule</label>
-      <select
-        name="radarr_search_schedule"
-        class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
-      >
-        {% for option in schedule_options %}
-        <option value="{{ option }}" {% if option == schedule_value %}selected{% endif %}>
-          {{ option | capitalize }}
-        </option>
-        {% endfor %}
-      </select>
+          <div id="radarr-options">
+            {% include "partials/settings_radarr_options.html" %}
+          </div>
 
-      <p class="mt-3 text-xs text-slate-400">
-        Last run:
-        <span class="text-slate-300">{{ schedule_last_run or "Never" }}</span>
-        {% if schedule_last_result %}<span class="text-slate-500">({{ schedule_last_result }})</span>{% endif %}
-        · Next run:
-        <span class="text-slate-300">{{ schedule_next_run or "—" }}</span>
-      </p>
+          <div class="mt-4">
+            <label class="block text-sm font-medium text-slate-300 mb-1">
+              Default minimum availability
+            </label>
+            <select
+              name="radarr_default_minimum_availability"
+              class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
+            >
+              {% for option in minimum_availability_options %}
+              <option
+                value="{{ option }}"
+                {% if option == resolved.radarr_default_minimum_availability %}selected{% endif %}
+              >
+                {{ option }}
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
 
-      <div class="mt-3 flex items-center gap-3">
         <button
-          type="button"
-          hx-post="/settings/run-search-now"
-          hx-target="#run-search-result"
-          hx-swap="innerHTML"
-          class="rounded-md bg-slate-700 px-2.5 py-1 text-xs font-medium hover:bg-slate-600"
+          type="submit"
+          class="rounded-md bg-slate-100 text-slate-900 px-4 py-2 text-sm font-semibold hover:bg-white"
         >
-          Run search now
+          Save TMDB &amp; Radarr settings
         </button>
-        <div id="run-search-result" class="text-xs text-slate-400"></div>
       </div>
-    </div>
+    </form>
 
-    <button
-      type="submit"
-      class="rounded-md bg-slate-100 text-slate-900 px-4 py-2 text-sm font-semibold hover:bg-white"
-    >
-      Save settings
-    </button>
-  </form>
-
-  <section id="sonarr" class="mt-8 border-t border-slate-800 pt-6" aria-labelledby="sonarr-heading">
-    <h2 id="sonarr-heading" class="text-lg font-semibold">Sonarr <span class="text-sm font-normal text-slate-400">(optional)</span></h2>
-    <form method="post" action="/settings/sonarr" class="mt-4 space-y-4">
+    {# --- Sonarr --- #}
+    <form id="sonarr" method="post" action="/settings/sonarr" class="mt-4 rounded-md border border-slate-800 p-4 space-y-4" aria-labelledby="sonarr-heading">
+      <h3 id="sonarr-heading" class="text-sm font-semibold text-slate-200">Sonarr <span class="font-normal text-slate-400">(TV, optional)</span></h3>
       <div>
         <label for="sonarr-base-url" class="block text-sm font-medium text-slate-300 mb-1">Sonarr base URL</label>
         <input
@@ -185,10 +165,10 @@
         </button>
         <p id="sonarr-test-result" role="status" class="text-sm text-slate-300"></p>
       </div>
-      <div id="sonarr-defaults" class="space-y-4">
+      <div id="sonarr-defaults" class="space-y-4 border-t border-slate-800 pt-4">
         <input type="hidden" name="sonarr_defaults_included" value="true" />
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <h3 class="text-sm font-semibold text-slate-200">Sonarr defaults</h3>
+          <h4 class="text-sm font-semibold text-slate-200">Sonarr defaults</h4>
           <button
             type="button"
             hx-post="/settings/sonarr/options"
@@ -212,6 +192,63 @@
       <p role="status" class="text-sm text-slate-300">Sonarr settings saved.</p>
       {% endif %}
     </form>
+  </section>
+
+  {# --- Scheduled backlog search (fields belong to #settings-form) --- #}
+  <section class="mt-8 border-t border-slate-800 pt-6" aria-labelledby="backlog-heading">
+    <h2 id="backlog-heading" class="text-lg font-semibold">Scheduled backlog search</h2>
+    <div class="mt-4 rounded-md border border-slate-800 p-4">
+      <p class="text-xs text-slate-400 mb-3">
+        Radarr picks up new releases passively via RSS, but it never goes back and searches
+        for movies that were uploaded before they were added. This schedule re-runs that search
+        for <strong>released</strong> movies that are still missing — movies not yet released
+        are skipped to avoid wasted indexer queries. Runs fire at a random time within the
+        period to keep indexers happy.
+      </p>
+
+      <label for="radarr-search-schedule" class="block text-sm font-medium text-slate-300 mb-1">Schedule</label>
+      <select
+        id="radarr-search-schedule"
+        name="radarr_search_schedule"
+        form="settings-form"
+        class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm"
+      >
+        {% for option in schedule_options %}
+        <option value="{{ option }}" {% if option == schedule_value %}selected{% endif %}>
+          {{ option | capitalize }}
+        </option>
+        {% endfor %}
+      </select>
+
+      <p class="mt-3 text-xs text-slate-400">
+        Last run:
+        <span class="text-slate-300">{{ schedule_last_run or "Never" }}</span>
+        {% if schedule_last_result %}<span class="text-slate-500">({{ schedule_last_result }})</span>{% endif %}
+        · Next run:
+        <span class="text-slate-300">{{ schedule_next_run or "—" }}</span>
+      </p>
+
+      <div class="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="submit"
+          form="settings-form"
+          class="rounded-md bg-slate-100 text-slate-900 px-4 py-2 text-sm font-semibold hover:bg-white"
+        >
+          Save schedule
+        </button>
+        <button
+          type="button"
+          hx-post="/settings/run-search-now"
+          hx-target="#run-search-result"
+          hx-swap="innerHTML"
+          hx-disabled-elt="this"
+          class="rounded-md bg-slate-700 px-4 py-2 text-sm font-medium hover:bg-slate-600 disabled:opacity-50"
+        >
+          Run search now
+        </button>
+        <div id="run-search-result" class="text-sm text-slate-400"></div>
+      </div>
+    </div>
   </section>
 
   <section class="mt-8 border-t border-slate-800 pt-6" aria-labelledby="about-heading">

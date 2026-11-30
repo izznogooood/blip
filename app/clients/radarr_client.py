@@ -70,6 +70,10 @@ class RadarrClient:
             response.raise_for_status()
             return response.json()
 
+    def system_status(self) -> object:
+        """Return Radarr's system status (used to test a connection)."""
+        return self._get("/api/v3/system/status")
+
     def quality_profiles(self) -> list[dict]:
         """Return the configured Radarr quality profiles."""
         return self._get("/api/v3/qualityprofile")
