@@ -52,7 +52,8 @@ class TMDBClient:
         return self._get("/search/tv", {"query": query, "page": page, "include_adult": "false"})
 
     def series_details(self, series_id: int) -> dict:
-        return self._get(f"/tv/{series_id}", {})
+        """Return the TMDB details payload for ``series_id``, with ``videos`` appended."""
+        return self._get(f"/tv/{series_id}", {"append_to_response": "videos"})
 
     def series_external_ids(self, series_id: int) -> dict:
         return self._get(f"/tv/{series_id}/external_ids", {})

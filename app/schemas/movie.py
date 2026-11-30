@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 
 from app.schemas.radarr import RadarrStatus
-from app.schemas.tmdb import normalize_rating, parse_year, poster_url
+from app.schemas.tmdb import normalize_rating, parse_year, poster_url, trailer_url
 
 
 class Movie(BaseModel):
@@ -54,7 +54,6 @@ class MovieDetail(BaseModel):
     def from_tmdb(cls, data: dict) -> "MovieDetail":
         """Map a TMDB ``/movie/{id}?append_to_response=videos`` payload."""
         release_date = data.get("release_date") or None
-        youtube_key = _trailer_key(data.get("videos"))
         return cls(
             id=data["id"],
             title=data.get("title") or data.get("original_title") or "Untitled",
@@ -63,11 +62,7 @@ class MovieDetail(BaseModel):
             poster_url=poster_url(data.get("poster_path")),
             overview=data.get("overview") or "",
             release_date=release_date,
-            trailer_url=(
-                f"https://www.youtube.com/watch?v={youtube_key}"
-                if youtube_key
-                else None
-            ),
+            trailer_url=trailer_url(data.get("videos")),
         )
 
 
@@ -90,29 +85,6 @@ class MoviePage(BaseModel):
             page=payload.get("page") or 1,
             total_pages=payload.get("total_pages") or 1,
         )
-
-
-def _trailer_key(videos: dict | None) -> str | None:
-    """Return the YouTube key of the best trailer in a TMDB videos block.
-
-    Prefers an official "Trailer", then any "Trailer", then any "Teaser";
-    only YouTube-hosted videos are considered (PRD §10). Returns ``None`` when
-    no usable trailer is present.
-    """
-    results = (videos or {}).get("results") or []
-    youtube = [v for v in results if v.get("site") == "YouTube" and v.get("key")]
-
-    def pick(predicate) -> str | None:
-        for video in youtube:
-            if predicate(video):
-                return video["key"]
-        return None
-
-    return (
-        pick(lambda v: v.get("type") == "Trailer" and v.get("official"))
-        or pick(lambda v: v.get("type") == "Trailer")
-        or pick(lambda v: v.get("type") == "Teaser")
-    )
 
 
 class Genre(BaseModel):

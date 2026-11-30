@@ -574,6 +574,57 @@ def test_series_detail_next_episode(
         assert f">{fallback}</time>" in line
 
 
+def _trailer_tmdb(videos: dict | None) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/tv/43/external_ids":
+            return httpx.Response(200, json={"tvdb_id": 200})
+        assert request.url.path == "/3/tv/43"
+        assert request.url.params["append_to_response"] == "videos"
+        payload = {"id": 43, "name": "A Series", "overview": "The synopsis."}
+        if videos is not None:
+            payload["videos"] = videos
+        return httpx.Response(200, json=payload)
+
+    return handler
+
+
+@pytest.mark.parametrize("in_library", [False, True])
+def test_series_detail_shows_trailer(browse: Callable, library_show: dict, in_library: bool) -> None:
+    videos = {"results": [
+        {"site": "YouTube", "type": "Teaser", "key": "teaser1", "official": True},
+        {"site": "YouTube", "type": "Trailer", "key": "trailer1", "official": True},
+    ]}
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[library_show])
+        return httpx.Response(200, json=[])
+
+    response = browse(_trailer_tmdb(videos), sonarr if in_library else None).get("/series/43")
+    assert response.status_code == 200
+    link = response.text.split('href="https://www.youtube.com/watch?v=trailer1"')[1].split("</a>")[0]
+    assert 'target="_blank"' in link
+    assert 'rel="noopener noreferrer"' in link
+    assert "▶ Trailer" in link
+    assert "teaser1" not in response.text
+    if in_library:
+        assert "Season 1" in response.text
+
+
+@pytest.mark.parametrize("videos", [
+    None,
+    {"results": []},
+    {"results": [{"site": "Vimeo", "type": "Trailer", "key": "v1"}]},
+])
+def test_series_detail_without_usable_trailer(browse: Callable, videos: dict | None) -> None:
+    response = browse(_trailer_tmdb(videos)).get("/series/43")
+    assert response.status_code == 200
+    assert "▶ Trailer" not in response.text
+    assert "youtube.com" not in response.text
+    assert "The synopsis." in response.text
+    assert "Connect Sonarr in Settings to check library status." in response.text
+
+
 @pytest.mark.parametrize("status", [200, 503])
 def test_series_detail_episode_counts(
     browse: Callable, library_show: dict, status: int, caplog: pytest.LogCaptureFixture,

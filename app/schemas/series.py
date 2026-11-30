@@ -84,6 +84,7 @@ LibraryStatus = Literal[
 class SeriesDetail(BaseModel):
     series: Series
     overview: str
+    trailer_url: str | None = None
     seasons: list[SeriesSeason]
     library_status: LibraryStatus
     sonarr_monitored: bool | None = None

@@ -13,7 +13,7 @@ from app.clients.tmdb_client import TMDBClient
 from app.schemas.series import (
     EpisodeCounts, LibraryStatus, NextEpisode, Series, SeriesDetail, SeriesPage, SeriesSeason,
 )
-from app.schemas.tmdb import parse_year
+from app.schemas.tmdb import parse_year, trailer_url
 from app.services.cache_service import DETAILS_CACHE_TTL, LIST_CACHE_TTL, CacheService
 
 logger = logging.getLogger(__name__)
@@ -98,12 +98,7 @@ class SeriesService:
         if tmdb_id is None:
             return Series.from_sonarr(show, None)
         try:
-            payload = self._cache.get_or_fetch(
-                f"tmdb:tv:detail:{tmdb_id}",
-                lambda: self._client.series_details(tmdb_id),
-                DETAILS_CACHE_TTL,
-            )
-            return Series.from_tmdb(payload)
+            return Series.from_tmdb(self._details_payload(tmdb_id))
         except _CARD_ERRORS as exc:
             logger.warning(
                 "Series card details failed (%s, series_id=%s, tvdb_id=%s)",
@@ -125,12 +120,16 @@ class SeriesService:
             return None
         return tmdb_id if type(tmdb_id) is int and tmdb_id > 0 else None
 
-    def details(self, series_id: int) -> SeriesDetail:
-        payload = self._cache.get_or_fetch(
-            f"tmdb:tv:detail:{series_id}",
+    def _details_payload(self, series_id: int) -> dict:
+        # v2: payloads include ``videos``; older cached ones do not.
+        return self._cache.get_or_fetch(
+            f"tmdb:tv:detail:v2:{series_id}",
             lambda: self._client.series_details(series_id),
             DETAILS_CACHE_TTL,
         )
+
+    def details(self, series_id: int) -> SeriesDetail:
+        payload = self._details_payload(series_id)
         library_status, library_show = self._library_status(series_id)
         next_episode = None
         seasons = {
@@ -167,6 +166,7 @@ class SeriesService:
         return SeriesDetail(
             series=Series.from_tmdb(payload),
             overview=payload.get("overview") or "",
+            trailer_url=trailer_url(payload.get("videos")),
             seasons=sorted(seasons.values(), key=lambda season: season.number, reverse=True),
             library_status=library_status,
             sonarr_monitored=library_show.monitored if library_show else None,
