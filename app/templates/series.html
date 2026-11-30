@@ -7,19 +7,25 @@
      hx-swap="innerHTML"
      hx-sync="#series-search-form:replace"
      hx-indicator="#series-loading"
-     x-data="{ seriesQuery: {{ query | tojson | forceescape }}, seriesCategory: {{ category | tojson | forceescape }} }">
+     x-data="{ seriesQuery: {{ query | tojson | forceescape }}, seriesCategory: {{ category | tojson | forceescape }}, seriesGenre: {{ (genre_id | string if genre_id else '') | tojson | forceescape }} }">
   {% set category_class = "whitespace-nowrap rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 aria-pressed:bg-slate-100 aria-pressed:text-slate-900 aria-pressed:hover:bg-slate-100" %}
-  <form action="/series" method="get" hx-get="/series" @submit="seriesQuery = ''; seriesCategory = ''">
-    <button id="series-popular-button" type="submit"
-            aria-pressed="{{ 'false' if query or category else 'true' }}"
-            :aria-pressed="seriesQuery.trim() === '' && seriesCategory === '' ? 'true' : 'false'"
+  {% set select_class = "rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 focus:border-slate-500 focus:outline-none" %}
+  {% for id, label in series_lists %}
+  <form action="/series" method="get" hx-get="/series"
+        @submit="seriesQuery = ''; seriesGenre = ''; seriesCategory = '{{ id }}'">
+    {# The first tab is the default, so it needs no category parameter. #}
+    {% if not loop.first %}<input type="hidden" name="category" value="{{ id }}">{% endif %}
+    <button id="series-{{ id }}-button" type="submit"
+            aria-pressed="{{ 'true' if not query and not genre_id and category == id else 'false' }}"
+            :aria-pressed="seriesQuery.trim() === '' && seriesGenre === '' && seriesCategory === '{{ id }}' ? 'true' : 'false'"
             class="{{ category_class }}">
-      Popular Series
+      {{ label }}
     </button>
   </form>
+  {% endfor %}
   {# Including the Sort select keeps the chosen order when returning to this category. #}
   <form action="/series" method="get" hx-get="/series" hx-include="#series-sort"
-        @submit="seriesQuery = ''; seriesCategory = 'sonarr'">
+        @submit="seriesQuery = ''; seriesGenre = ''; seriesCategory = 'sonarr'">
     <input type="hidden" name="category" value="sonarr">
     <button id="series-sonarr-button" type="submit"
             aria-pressed="{{ 'true' if category == 'sonarr' else 'false' }}"
@@ -32,12 +38,24 @@
         x-show="seriesCategory === 'sonarr'"{% if category != 'sonarr' %} x-cloak{% endif %}>
     <input type="hidden" name="category" value="sonarr">
     <label for="series-sort" class="sr-only">Sort</label>
-    <select id="series-sort" name="sort" autocomplete="off"
-            class="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 focus:border-slate-500 focus:outline-none">
+    <select id="series-sort" name="sort" autocomplete="off" class="{{ select_class }}">
       <option value="alpha"{% if sort == 'alpha' %} selected{% endif %}>Alphabetical</option>
       <option value="next"{% if sort == 'next' %} selected{% endif %}>Next to air</option>
     </select>
   </form>
+  {% if series_genres %}
+  {# A genre shows its top-rated series of all time; "All Genres" returns to Trending. #}
+  <form action="/series" method="get" hx-get="/series" hx-trigger="change"
+        @change="seriesQuery = ''; seriesCategory = {{ series_lists[0][0] | tojson | forceescape }}">
+    <label for="series-genre" class="sr-only">Genre</label>
+    <select id="series-genre" name="genre_id" autocomplete="off" x-model="seriesGenre" class="{{ select_class }}">
+      <option value="">All Genres</option>
+      {% for genre in series_genres %}
+      <option value="{{ genre.id }}"{% if genre.id == genre_id %} selected{% endif %}>{{ genre.name }}</option>
+      {% endfor %}
+    </select>
+  </form>
+  {% endif %}
   <form id="series-search-form" action="/series" method="get" role="search"
         hx-get="/series"
         hx-include="#series-sort"
@@ -49,6 +67,7 @@
            x-text="seriesCategory === 'sonarr' ? 'Search Sonarr series by title' : 'Search series by title'">{{ 'Search Sonarr series by title' if category == 'sonarr' else 'Search series by title' }}</label>
     <input id="series-search" type="search" name="query" value="{{ query }}" maxlength="200"
            x-model="seriesQuery"
+           @input="if ($event.target.value.trim()) seriesGenre = ''"
            placeholder="{{ 'Search in Sonarr…' if category == 'sonarr' else 'Search series…' }}"
            :placeholder="seriesCategory === 'sonarr' ? 'Search in Sonarr…' : 'Search series…'"
            class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 focus:border-slate-500 focus:outline-none sm:w-auto" />

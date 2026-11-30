@@ -12,9 +12,10 @@ from sqlalchemy.orm import Session
 from app.clients.sonarr_client import SonarrClient, SonarrSearchOutcomeUnknown
 from app.clients.tmdb_client import TMDBClient
 from app.core.database import get_session
+from app.schemas.movie import Genre
 from app.services.cache_service import CacheService
 from app.services.series_service import (
-    LIBRARY_SORTS, SeriesAddError, SeriesManagementError, SeriesService, SonarrNotConfigured,
+    LIBRARY_SORTS, SERIES_LISTS, SeriesAddError, SeriesManagementError, SeriesService, SonarrNotConfigured,
 )
 from app.services.settings_service import SettingsService
 from app.web.routes import templates
@@ -22,9 +23,10 @@ from app.web.routes import templates
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-ManagementResult = Literal["saved", "queued", "complete"]
+ManagementResult = Literal["saved", "queued", "complete", "profile"]
 _MANAGEMENT_MESSAGES = {
     "saved": "Monitoring preferences saved.",
+    "profile": "Quality profile saved.",
     "queued": "Search queued in Sonarr.",
     "complete": "There are no missing aired episodes in this season.",
 }
@@ -48,19 +50,43 @@ def get_series_service(session: Session = Depends(get_session)) -> SeriesService
     )
 
 
-def _list_params(query: str, category: str, sort: str) -> dict[str, str]:
+_LIST_IDS = [list_id for list_id, _ in SERIES_LISTS]
+_LIST_LABELS = dict(SERIES_LISTS)
+_LIST_ERRORS = {
+    "trending": "Trending series are temporarily unavailable.",
+    "on_the_air": "Shows on the air are temporarily unavailable.",
+    "new": "New series are temporarily unavailable.",
+    "popular": "Popular series are temporarily unavailable.",
+}
+
+
+def _parse_genre(genre_id: str) -> int | None:
+    """A positive genre id, or None for a blank or invalid value."""
+    if genre_id.isascii() and genre_id.isdigit() and int(genre_id) > 0:
+        return int(genre_id)
+    return None
+
+
+def _list_params(query: str, category: str, sort: str, genre_id: int | None = None) -> dict[str, str]:
     """URL parameters identifying a series list. Defaults and unknown values are left out.
 
     A search within In Sonarr filters the library; any other search covers all of TMDB.
+    A genre replaces the TMDB tabs, and Trending (the default tab) is never written out.
     """
-    if category != "sonarr":
-        return {"query": query} if query else {}
-    params = {"category": category}
-    if sort in LIBRARY_SORTS[1:]:
-        params["sort"] = sort
+    if category == "sonarr":
+        params = {"category": category}
+        if sort in LIBRARY_SORTS[1:]:
+            params["sort"] = sort
+        if query:
+            params["query"] = query
+        return params
     if query:
-        params["query"] = query
-    return params
+        return {"query": query}
+    if genre_id:
+        return {"genre_id": str(genre_id)}
+    if category in _LIST_IDS[1:]:
+        return {"category": category}
+    return {}
 
 
 def _list_qs(params: dict[str, str]) -> str:
@@ -71,9 +97,15 @@ def _detail_list_params(
     query: str = Query("", max_length=200),
     category: str = Query("", max_length=20),
     sort: str = Query("", max_length=20),
+    genre_id: str = Query("", max_length=10),
 ) -> dict[str, str]:
     """The list a detail page was opened from, so it can link back to it."""
-    return _list_params(query.strip(), category, sort)
+    return _list_params(query.strip(), category, sort, _parse_genre(genre_id))
+
+
+def _genre_caption(genres: list[Genre], genre_id: int) -> str:
+    name = next((genre.name for genre in genres if genre.id == genre_id), None)
+    return f"{name} — top rated series" if name else "Top rated series in this genre"
 
 
 @router.get("/series", response_class=HTMLResponse)
@@ -83,12 +115,14 @@ def browse_series(
     query: str = Query("", max_length=200),
     category: str = Query("", max_length=20),
     sort: str = Query("", max_length=20),
+    genre_id: str = Query("", max_length=10),
     service: SeriesService | None = Depends(get_series_service),
 ) -> HTMLResponse:
     query = query.strip()
-    list_params = _list_params(query, category, sort)
-    category = list_params.get("category", "")
+    list_params = _list_params(query, category, sort, _parse_genre(genre_id))
+    category = list_params.get("category", _LIST_IDS[0])
     sort = list_params.get("sort", LIBRARY_SORTS[0])
+    genre = int(list_params["genre_id"]) if "genre_id" in list_params else None
     partial = (
         request.headers.get("HX-Request") == "true"
         and request.headers.get("HX-History-Restore-Request") != "true"
@@ -97,6 +131,13 @@ def browse_series(
     page_data = None
     error = None
     notice = None
+    caption = None
+    genres: list[Genre] = []
+    if service is not None and not append and (genre or not partial):
+        try:
+            genres = service.genres()
+        except (httpx.HTTPError, JSONDecodeError, ValidationError) as exc:
+            logger.warning("Series genres request failed (%s)", type(exc).__name__)
     if service is None:
         error = "TMDB API key is not configured."
     elif category == "sonarr":
@@ -108,17 +149,21 @@ def browse_series(
             logger.warning("Series sonarr category request failed (%s, page=%s)", type(exc).__name__, page)
             error = "Could not load shows from Sonarr. Try again later."
     else:
+        if query:
+            kind, fetch = "search", lambda: service.search(query, page)
+            failure = "Series search is temporarily unavailable."
+        elif genre:
+            kind, fetch = "genre", lambda: service.genre_series(genre, page)
+            failure = "Series in this genre are temporarily unavailable."
+            caption = _genre_caption(genres, genre)
+        else:
+            kind, fetch = category, lambda: service.list_page(category, page)
+            failure = _LIST_ERRORS[category]
         try:
-            page_data = service.search(query, page) if query else service.popular(page)
+            page_data = fetch()
         except (httpx.HTTPError, JSONDecodeError, ValidationError) as exc:
-            logger.warning(
-                "Series %s request failed (%s, page=%s)",
-                "search" if query else "browse", type(exc).__name__, page,
-            )
-            error = (
-                "Series search is temporarily unavailable." if query
-                else "Popular series are temporarily unavailable."
-            )
+            logger.warning("Series %s request failed (%s, page=%s)", kind, type(exc).__name__, page)
+            error = failure
 
     next_page = None
     if error and append:
@@ -148,6 +193,11 @@ def browse_series(
             "query": query,
             "category": category,
             "sort": sort,
+            "series_lists": SERIES_LISTS,
+            "list_label": "In Sonarr" if category == "sonarr" else _LIST_LABELS[category],
+            "series_genres": genres,
+            "genre_id": genre,
+            "caption": caption,
             "list_qs": _list_qs(list_params),
         },
         headers=headers,
@@ -208,15 +258,21 @@ def manage_series(
     request: Request,
     series_id: int = Path(gt=0),
     list_params: dict[str, str] = Depends(_detail_list_params),
-    action: Literal["monitor", "unmonitor", "monitor-future", "unmonitor-future", "search"] = Form(),
+    action: Literal[
+        "monitor", "unmonitor", "monitor-future", "unmonitor-future", "search", "quality-profile",
+    ] = Form(),
     season_number: int | None = Form(None, ge=0),
+    quality_profile_id: int | None = Form(None),
     service: SeriesService | None = Depends(get_series_service),
 ) -> HTMLResponse | RedirectResponse:
     if service is None:
         return _render_detail(request, series_id, list_params, service)
     status_code = 400
     try:
-        if action in {"monitor-future", "unmonitor-future"}:
+        if action == "quality-profile":
+            service.save_quality_profile(series_id, quality_profile_id)
+            result = "profile"
+        elif action in {"monitor-future", "unmonitor-future"}:
             service.save_monitoring(series_id, season_number=None, enabled=action == "monitor-future")
             result = "saved"
         elif season_number is None:
@@ -233,10 +289,10 @@ def manage_series(
         status_code = 502
     except (httpx.HTTPError, JSONDecodeError, ValidationError) as exc:
         logger.warning("Sonarr season %s failed (%s, series_id=%s)", action, type(exc).__name__, series_id)
-        management_error = (
-            "Could not start the season search in Sonarr. Try again."
-            if action == "search" else "Could not save monitoring preferences in Sonarr. Try again."
-        )
+        management_error = {
+            "search": "Could not start the season search in Sonarr. Try again.",
+            "quality-profile": "Could not save the quality profile in Sonarr. Try again.",
+        }.get(action, "Could not save monitoring preferences in Sonarr. Try again.")
         status_code = 502
     else:
         return _detail_redirect(series_id, list_params, result=result)
@@ -293,9 +349,10 @@ def _render_detail(
     profiles = []
     profiles_error = None
     default_profile_id = None
-    if service is not None and can_add:
+    in_library = bool(detail and detail.library_status == "in_library")
+    if service is not None and (can_add or in_library):
         default_profile_id = service.default_quality_profile_id
-        if quality_profile_id is None:
+        if can_add and quality_profile_id is None:
             quality_profile_id = default_profile_id
         try:
             profiles = service.quality_profiles()

@@ -1,6 +1,25 @@
 {% extends "base.html" %}
 {% block title %}{{ detail.series.title if detail else "Series" }} · {{ app_name }}{% endblock %}
 
+{% macro profile_select(select_id, selected_id) %}
+<select id="{{ select_id }}" name="quality_profile_id" required
+        class="mt-1 w-full max-w-lg rounded-md border border-slate-700 bg-slate-800 px-3 py-2">
+  {% if selected_id is none %}
+  <option value="" disabled selected>Choose a TV quality profile</option>
+  {% elif selected_id not in (profiles | map(attribute="id") | list) %}
+  <option value="{{ selected_id }}" selected>Profile #{{ selected_id }}{% if selected_id == default_profile_id %} (default){% endif %}</option>
+  {% endif %}
+  {% for profile in profiles %}
+  <option value="{{ profile.id }}"{% if profile.id == selected_id %} selected{% endif %}>{{ profile.name }}{% if profile.id == default_profile_id %} (default){% endif %}</option>
+  {% endfor %}
+</select>
+{% if profiles_error %}
+<p role="status" class="mt-1 text-sm text-amber-200">{{ profiles_error }}</p>
+{% elif not profiles %}
+<p role="status" class="mt-1 text-sm text-slate-400">No TV quality profiles were returned by Sonarr.</p>
+{% endif %}
+{% endmacro %}
+
 {% block content %}
 <a href="/series{% if list_qs %}?{{ list_qs }}{% endif %}"
    class="mb-5 inline-block text-sm text-slate-300 hover:text-white">← {{ "Back to search" if query else "Back to Series" }}</a>
@@ -59,6 +78,17 @@
       <span>Future seasons {{ "monitored" if detail.monitor_new_items == "all" else "unmonitored" }}</span>
       <button type="submit" name="action" value="{{ 'unmonitor-future' if detail.monitor_new_items == 'all' else 'monitor-future' }}"
               class="rounded-md bg-slate-700 px-3 py-1.5 hover:bg-slate-600">{{ "Stop monitoring future seasons" if detail.monitor_new_items == "all" else "Monitor future seasons" }}</button>
+    </form>
+    {% endif %}
+
+    {% if detail.library_status == 'in_library' %}
+    <form method="post" action="{{ manage_url }}" class="mt-4 text-sm">
+      <label for="series-library-quality-profile" class="block font-medium text-slate-300">TV quality profile</label>
+      <div class="flex flex-wrap items-start gap-3">
+        <div class="w-full max-w-sm">{{ profile_select("series-library-quality-profile", detail.quality_profile_id) }}</div>
+        <button type="submit" name="action" value="quality-profile"{% if not profiles %} disabled{% endif %}
+                class="mt-1 rounded-md bg-slate-700 px-3 py-2 hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50">Save profile</button>
+      </div>
     </form>
     {% endif %}
 
@@ -146,22 +176,7 @@
     </label>
     </fieldset>
     <label for="series-quality-profile" class="mt-4 block text-sm font-medium text-slate-300">TV quality profile</label>
-    <select id="series-quality-profile" name="quality_profile_id" required
-            class="mt-1 w-full max-w-lg rounded-md border border-slate-700 bg-slate-800 px-3 py-2">
-      {% if quality_profile_id is none %}
-      <option value="" disabled selected>Choose a TV quality profile</option>
-      {% elif quality_profile_id not in (profiles | map(attribute="id") | list) %}
-      <option value="{{ quality_profile_id }}" selected>Profile #{{ quality_profile_id }}{% if quality_profile_id == default_profile_id %} (default){% endif %}</option>
-      {% endif %}
-      {% for profile in profiles %}
-      <option value="{{ profile.id }}"{% if profile.id == quality_profile_id %} selected{% endif %}>{{ profile.name }}{% if profile.id == default_profile_id %} (default){% endif %}</option>
-      {% endfor %}
-    </select>
-    {% if profiles_error %}
-    <p role="status" class="mt-1 text-sm text-amber-200">{{ profiles_error }}</p>
-    {% elif not profiles %}
-    <p role="status" class="mt-1 text-sm text-slate-400">No TV quality profiles were returned by Sonarr.</p>
-    {% endif %}
+    {{ profile_select("series-quality-profile", quality_profile_id) }}
     <div class="mt-4 flex flex-wrap gap-2">
       <button type="submit" name="action" value="add" class="rounded-md bg-slate-700 px-4 py-2 font-medium hover:bg-slate-600">Add</button>
       <button type="submit" name="action" value="search" class="rounded-md bg-blue-600 px-4 py-2 font-medium hover:bg-blue-500">Add + Search</button>

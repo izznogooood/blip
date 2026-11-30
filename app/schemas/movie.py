@@ -88,7 +88,7 @@ class MoviePage(BaseModel):
 
 
 class Genre(BaseModel):
-    """A TMDB movie genre."""
+    """A TMDB movie or TV genre."""
 
     id: int
     name: str

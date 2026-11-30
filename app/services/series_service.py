@@ -1,6 +1,7 @@
 import logging
 from collections import defaultdict
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from json import JSONDecodeError
 from math import ceil
 from threading import Lock
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 
 from app.clients.sonarr_client import Episode, LibrarySeries, QualityProfile, SeriesLookup, SonarrClient
 from app.clients.tmdb_client import TMDBClient
+from app.schemas.movie import Genre
 from app.schemas.series import (
     EpisodeCounts, LibraryStatus, NextEpisode, Series, SeriesDetail, SeriesPage, SeriesSeason,
 )
@@ -18,6 +20,18 @@ from app.services.cache_service import DETAILS_CACHE_TTL, LIST_CACHE_TTL, CacheS
 
 logger = logging.getLogger(__name__)
 _series_edit_lock = Lock()
+
+# TMDB lists on the Series page, in tab order: (list id, label). The first one is the default.
+SERIES_LISTS: list[tuple[str, str]] = [
+    ("trending", "Trending"),
+    ("on_the_air", "On The Air"),
+    ("new", "New Series"),
+    ("popular", "Popular"),
+]
+# New Series: shows that premiered (or will premiere) within this many days of today.
+_NEW_SERIES_WINDOW_DAYS = 30
+# Minimum votes for a show to appear in a genre sorted by score.
+_GENRE_MIN_VOTES = 200
 
 LIBRARY_PAGE_SIZE = 20
 LIBRARY_SORTS = ("alpha", "next")  # The first one is the default.
@@ -53,12 +67,55 @@ class SeriesService:
         self._root_folder = root_folder
         self.default_quality_profile_id = quality_profile_id
 
+    def trending(self, page: int = 1) -> SeriesPage:
+        return self._list("tmdb:tv:list:trending", page, lambda: self._client.trending_series(page=page))
+
+    def on_the_air(self, page: int = 1) -> SeriesPage:
+        return self._list("tmdb:tv:list:on_the_air", page, lambda: self._client.on_the_air_series(page=page))
+
+    def new_series(self, page: int = 1) -> SeriesPage:
+        today = date.today()
+        window = timedelta(days=_NEW_SERIES_WINDOW_DAYS)
+        params = {
+            "first_air_date.gte": (today - window).isoformat(),
+            "first_air_date.lte": (today + window).isoformat(),
+            "sort_by": "popularity.desc",
+        }
+        return self._list("tmdb:tv:list:new", page, lambda: self._client.discover_series(page, params))
+
     def popular(self, page: int = 1) -> SeriesPage:
-        payload = self._cache.get_or_fetch(
-            f"tmdb:tv:list:popular:{page}",
-            lambda: self._client.popular_series(page=page),
-            LIST_CACHE_TTL,
+        """All-time popular: the most-voted shows. The key differs from the old /tv/popular entries."""
+        params = {"sort_by": "vote_count.desc"}
+        return self._list("tmdb:tv:list:popular_all_time", page, lambda: self._client.discover_series(page, params))
+
+    def list_page(self, list_id: str, page: int = 1) -> SeriesPage:
+        """One page of a list from :data:`SERIES_LISTS`."""
+        fetch = {
+            "trending": self.trending,
+            "on_the_air": self.on_the_air,
+            "new": self.new_series,
+            "popular": self.popular,
+        }[list_id]
+        return fetch(page)
+
+    def genre_series(self, genre_id: int, page: int = 1) -> SeriesPage:
+        """All-time shows in a genre, best score first, among shows with enough votes."""
+        params = {
+            "with_genres": str(genre_id),
+            "sort_by": "vote_average.desc",
+            "vote_count.gte": _GENRE_MIN_VOTES,
+        }
+        return self._list(
+            f"tmdb:tv:genre:{genre_id}:rating{_GENRE_MIN_VOTES}", page,
+            lambda: self._client.discover_series(page, params),
         )
+
+    def genres(self) -> list[Genre]:
+        payload = self._cache.get_or_fetch("tmdb:tv:genres", self._client.tv_genres, DETAILS_CACHE_TTL)
+        return [Genre.from_tmdb(genre) for genre in payload.get("genres") or []]
+
+    def _list(self, key: str, page: int, fetch: Callable[[], dict]) -> SeriesPage:
+        payload = self._cache.get_or_fetch(f"{key}:{page}", fetch, LIST_CACHE_TTL)
         return SeriesPage.from_tmdb(payload, page=page)
 
     def search(self, query: str, page: int = 1) -> SeriesPage:
@@ -171,6 +228,7 @@ class SeriesService:
             library_status=library_status,
             sonarr_monitored=library_show.monitored if library_show else None,
             monitor_new_items=library_show.monitor_new_items if library_show else None,
+            quality_profile_id=library_show.quality_profile_id if library_show else None,
             next_episode=next_episode,
         )
 
@@ -278,6 +336,17 @@ class SeriesService:
                 if season.monitored == enabled:
                     return
                 season.monitored = enabled
+            sonarr.update_series(sonarr_id, show)
+
+    def save_quality_profile(self, series_id: int, quality_profile_id: int | None) -> None:
+        """Change the quality profile of a show in Sonarr. Existing files are not touched."""
+        with _series_edit_lock:
+            sonarr, sonarr_id, show = self._managed_show(series_id)
+            if quality_profile_id not in {profile.id for profile in sonarr.quality_profiles()}:
+                raise SeriesManagementError("Choose a TV quality profile.")
+            if show.quality_profile_id == quality_profile_id:
+                return
+            show.quality_profile_id = quality_profile_id
             sonarr.update_series(sonarr_id, show)
 
     def search_season(self, series_id: int, season_number: int) -> bool:

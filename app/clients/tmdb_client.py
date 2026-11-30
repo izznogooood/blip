@@ -45,8 +45,19 @@ class TMDBClient:
             "/movie/top_rated", {"page": page, "region": self._region}
         )
 
-    def popular_series(self, page: int = 1) -> dict:
-        return self._get("/tv/popular", {"page": page})
+    def trending_series(self, page: int = 1) -> dict:
+        return self._get("/trending/tv/week", {"page": page})
+
+    def on_the_air_series(self, page: int = 1) -> dict:
+        """Shows with an episode airing in the next 7 days."""
+        return self._get("/tv/on_the_air", {"page": page})
+
+    def discover_series(self, page: int = 1, params: dict | None = None) -> dict:
+        return self._get("/discover/tv", {"page": page, **(params or {})})
+
+    def tv_genres(self) -> dict:
+        """Return the TMDB TV genre list payload (it differs from the movie list)."""
+        return self._get("/genre/tv/list", {"language": "en"})
 
     def search_series(self, query: str, page: int = 1) -> dict:
         return self._get("/search/tv", {"query": query, "page": page, "include_adult": "false"})

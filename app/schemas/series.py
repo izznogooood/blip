@@ -89,4 +89,5 @@ class SeriesDetail(BaseModel):
     library_status: LibraryStatus
     sonarr_monitored: bool | None = None
     monitor_new_items: str | None = None
+    quality_profile_id: int | None = None
     next_episode: NextEpisode | None = None

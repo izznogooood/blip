@@ -43,6 +43,7 @@ class LibrarySeries(SeriesIdentity):
     title: str | None = None
     monitored: bool | None = None
     monitor_new_items: str | None = Field(None, alias="monitorNewItems")
+    quality_profile_id: int | None = Field(None, alias="qualityProfileId")
     seasons: list[LibrarySeason] = Field(default_factory=list)
     tmdb_id: int | None = Field(None, alias="tmdbId")
     sort_title: str | None = Field(None, alias="sortTitle")
