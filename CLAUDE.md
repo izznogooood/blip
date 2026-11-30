@@ -26,6 +26,14 @@ Jinja2 + HTMX + Alpine.js + Tailwind (CDN). Docker Compose is the run path.
 - `htmx.ajax()`'s context object has no `indicator` key (only `source`, `event`, `handler`, `headers`, `values`, `target`, `swap`, `select`) — it's silently ignored. For a programmatic call that needs an indicator, toggle the `htmx-request` class manually and remove it in `.finally()` on the returned promise.
 - Tailwind's CDN script injects its stylesheet after `app.css`, so a Tailwind utility class (e.g. `flex`) can silently beat a same-specificity `app.css` rule (e.g. `display: none`) on the same element. Use `!important`, as `[x-cloak]` already does.
 
+### Phone and desktop
+
+- Every UI change must work on phones (360–390px wide) and desktop. One set of markup serves both, using `md:` responsive classes. Never duplicate controls for mobile (ADR-032).
+- Page toolbars: on phones, lists and filters go in the `.swipe-row` wrapper (`md:contents` on desktop), with search on its own full-width row below.
+- Header links must still fit on a 360px screen; use short labels or icons below `md`.
+- When checking UI work at runtime, look at both widths. Browser windows can't shrink below about 500px, so load the page in 390px and 360px iframes.
+- A new CSS or JS file must be added to `asset_version()` in `app/main.py` and linked with `?v={{ request.app.state.asset_version }}`, as `app.css`/`app.js` are, so home-screen apps don't keep stale copies.
+
 ## Workflow
 
 Use the lightweight path by default. Use the milestone path for planned milestone work.

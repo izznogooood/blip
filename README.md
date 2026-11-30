@@ -88,6 +88,10 @@ Open **Review release** to see the import reason and what replacing the release 
 
 ![Review release showing the affected episodes, removal scope, and Confirm replacement button](docs/review-release.png)
 
+### Phones
+
+Blip works on phones with the same menus as on desktop. To use it like an app, open Blip in Safari (iPhone) and choose **Share → Add to Home Screen**, or in Chrome (Android) choose **⋮ → Add to Home screen**. Chrome opens it as a standalone app only when Blip is served over HTTPS.
+
 ## Configuration
 
 Blip needs **TMDB plus at least one of Radarr or Sonarr**. Radarr-only and Sonarr-only setups are fully supported. With TMDB alone you can browse, and Blip shows a notice until Radarr or Sonarr is connected.

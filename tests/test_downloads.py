@@ -117,8 +117,8 @@ def test_downloads_shows_only_completed_import_issues_across_pages(downloads_cli
     assert response.status_code == 200
     assert "<title>Import Issues · Blip</title>" in response.text
     assert ">Import Issues</h1>" in response.text
-    assert response.text.count('href="/downloads" aria-current="page"') == 2
-    assert 'id="search-input-mobile"' not in response.text
+    assert response.text.count('href="/downloads" aria-current="page"') == 1
+    assert 'id="search-input"' not in response.text
     assert "Healthy import" not in response.text
     assert "Still downloading" not in response.text
     assert "Already imported" not in response.text
@@ -223,7 +223,7 @@ def test_sonarr_season_pack_groups_episodes_and_reasons_across_pages(downloads_c
 
     assert response.status_code == 200
     assert requested == [1, 2]
-    assert response.text.count('<span aria-hidden="true">2</span>') == 2
+    assert response.text.count('<span aria-hidden="true">2</span>') == 1
     assert response.text.count("Season pack &lt;release&gt;") == 1
     assert "Movie sharing the download ID" in response.text
     assert "Example &lt;series&gt;" in response.text
@@ -278,7 +278,7 @@ def test_downloads_keeps_the_other_provider_available(downloads_client, caplog, 
     assert response.status_code == 200
     assert f"Could not load the {offline_provider} queue." in response.text
     assert f"{other_provider} release" in response.text
-    assert response.text.count('<span aria-hidden="true">1+</span>') == 2
+    assert response.text.count('<span aria-hidden="true">1+</span>') == 1
     for key in (RADARR_KEY, SONARR_KEY):
         assert key not in response.text
         assert key not in caplog.text
@@ -299,7 +299,7 @@ def test_download_count_distinguishes_unavailable_from_empty(downloads_client, c
         response = client.get("/downloads")
 
     assert response.status_code == 200
-    assert response.text.count(f'<span aria-hidden="true">{display}</span>') == 2
+    assert response.text.count(f'<span aria-hidden="true">{display}</span>') == 1
 
 
 def test_movies_renders_the_background_count_in_both_navigation_layouts(downloads_client, monkeypatch):
@@ -342,12 +342,11 @@ def test_movies_renders_the_background_count_in_both_navigation_layouts(download
     assert requests == ["/api/v3/queue"]
     assert count.json() == {"state": "ready", "count": 1}
     assert count.headers["Cache-Control"] == "no-store"
-    desktop, mobile = response.text.split("</nav>", maxsplit=1)
-    for layout in (desktop, mobile):
-        assert layout.count('href="/downloads"') == 1
-        assert layout.count("data-downloads-badge") == 1
-        assert "Import Issues<span data-downloads-badge" in layout
-        assert '<span aria-hidden="true">1</span>' in layout
+    header = response.text.split("</header>", maxsplit=1)[0]
+    assert response.text.count('href="/downloads"') == 1
+    assert response.text.count("data-downloads-badge") == 1
+    assert 'Import Issues</span><span data-downloads-badge' in header
+    assert '<span aria-hidden="true">1</span>' in header
     assert "data-downloads-pending" not in response.text
     assert response.text.count("/static/app.js") == 1
 

@@ -33,6 +33,7 @@ Index (grep to the ADR you need; don't read the whole file):
 - ADR-029 — Replacement attempts persist before sending Radarr mutations
 - ADR-030 — Sonarr replacement confirmations bind the reviewed pack scope
 - ADR-031 — Render the Import Issues badge from a server snapshot
+- ADR-032 — One header for phones and desktop; installable without a service worker
 
 ## ADR-001: Backend-first architecture
 
@@ -221,6 +222,8 @@ Decisions:
 
 ## ADR-017 Responsive top navigation
 
+*Superseded by ADR-032: the mobile drawer was removed.*
+
 - Breakpoint at `md` (768px). Desktop is two-row header; mobile is hamburger + overlay drawer.
 - Alpine state shared via `<body>` scope so desktop and mobile navs stay synced without duplication.
 - Mobile form controls use `-mobile` ID suffix with their own HTMX `hx-get`/`hx-include` — no ID collision, no double requests (hidden DOM elements can't fire change events).
@@ -359,3 +362,11 @@ minute. Full pages render the latest count in HTML, and browser refreshes read
 the same snapshot from `/downloads/count`. During startup the badge shows
 `?` and checks again shortly. The Import Issues page still loads live queue
 details and uses those results for its initial badge.
+
+## ADR-032 One header for phones and desktop; installable without a service worker
+
+- The four page links fit on a 360px phone, so one header serves every size; Import Issues shortens to "Issues" and Settings becomes an icon below `md`.
+- The Movies toolbar (`list_tabs.html`) shows on phones and wraps like the Series toolbar. This removes the drawer and its duplicated `-mobile` controls, which loaded results behind the open menu. On phones the lists and genre share one sideways-swipe row (`.swipe-row`, `md:contents` on desktop) with search on a full-width row below.
+- TMDB attribution moves to a phone-only footer.
+- Home-screen install uses `static/manifest.json` plus `apple-*` meta tags and PNG icons rendered from `static/icon.svg`. No service worker: Blip needs live Radarr/Sonarr data, so there is nothing useful to cache offline.
+- Chrome on Android installs a standalone app only over HTTPS; over plain HTTP it adds a shortcut that opens in the browser.

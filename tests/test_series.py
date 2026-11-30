@@ -99,8 +99,8 @@ def test_browse_two_pages_and_return_link(browse: Callable) -> None:
     assert "2024" in first.text
     assert "8.2" in first.text
     assert "https://image.tmdb.org/t/p/w500/first.jpg" in first.text
-    assert first.text.count('href="/series" aria-current="page"') == 2
-    assert first.text.count("Movies") == 2
+    assert first.text.count('href="/series" aria-current="page"') == 1
+    assert first.text.count("Movies") == 1
     assert 'href="/series?page=2"' in first.text
     assert 'hx-get="/series?page=2"' in first.text
     assert 'hx-target="#series-pagination"' in first.text
@@ -1268,9 +1268,13 @@ def test_series_tabs_call_tmdb(browse: Callable, category: str) -> None:
     assert 'hx-get="/series?page=2' + (f"&amp;{qs}" if qs else "") + '"' in full.text
     assert '<option value="18">Drama</option>' in full.text
     assert "Sci-Fi &amp; Fantasy" in full.text
-    # The Movies mobile drawer in base.html must not pick up the Series tabs or genres.
-    assert 'id="genre-select-mobile"' not in full.text
-    assert 'id="search-input-mobile"' not in full.text
+    # Phones: categories and genre share one swipe row; search gets a full-width row.
+    swipe = full.text.split('class="swipe-row ', 1)[1].split('<form id="series-search-form"', 1)[0]
+    assert 'id="series-genre"' in swipe and 'id="series-sonarr-button"' in swipe
+    assert 'class="w-full md:ml-auto md:w-auto md:flex-none"' in full.text
+    # The Movies toolbar must not appear on the Series page.
+    assert 'id="genre-select"' not in full.text
+    assert 'id="search-input"' not in full.text
 
     partial = client.get("/series", params={"category": category} if category else {}, headers=_HX)
     assert "<html" not in partial.text

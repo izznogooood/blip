@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -53,9 +54,19 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+def asset_version() -> str:
+    """Short hash of the CSS and JS, appended to their URLs so browsers and
+    home-screen apps fetch the new files after an update instead of a cached copy."""
+    digest = hashlib.sha256()
+    for name in ("app.css", "app.js"):
+        digest.update((STATIC_DIR / name).read_bytes())
+    return digest.hexdigest()[:10]
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Blip", lifespan=lifespan)
     app.state.download_issue_count = None
+    app.state.asset_version = asset_version()
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     for r in (router, settings_router, downloads_router, series_router):
         app.include_router(r, dependencies=[Depends(load_setup_status)])
