@@ -3,6 +3,13 @@
 /* Hide Alpine-managed content until initialized to prevent flicker. */
 [x-cloak] { display: none !important; }
 
+[data-downloads-badge]:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.25rem;
+}
+
 /* HTMX loading indicator: shown only while a request tagged via
    hx-indicator is in flight. !important needed for the same reason as
    [x-cloak] above — Tailwind's CDN script injects its stylesheet after
@@ -20,4 +27,16 @@
   50% { content: '..'; }
   75% { content: '...'; }
   100% { content: ''; }
+}
+
+/* Phone toolbar: list tabs and genre share one sideways-swipe row. The scrollbar
+   is hidden and the right edge fades to hint that more choices are off-screen.
+   On desktop the wrapper is display: contents, so this never applies. */
+@media (max-width: 767px) {
+  .swipe-row {
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+    mask-image: linear-gradient(to right, #000 85%, transparent);
+  }
+  .swipe-row::-webkit-scrollbar { display: none; }
 }

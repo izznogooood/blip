@@ -24,3 +24,10 @@ class ResolvedSettings(BaseModel):
     def radarr_configured(self) -> bool:
         """Whether a Radarr base URL and API key are both available."""
         return bool(self.radarr_base_url and self.radarr_api_key)
+
+
+class ResolvedSonarrSettings(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+    default_root_folder: str | None = None
+    default_quality_profile_id: int | None = None

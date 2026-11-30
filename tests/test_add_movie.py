@@ -1,3 +1,5 @@
+import re
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +24,9 @@ class _AddClient:
     def add_movie(self, payload: dict) -> dict:
         self.added = payload
         return {**payload, **self._result}
+
+    def quality_profiles(self) -> list[dict]:
+        return [{"id": 1, "name": "Default"}]
 
 
 # --- service ------------------------------------------------------------------
@@ -134,30 +139,78 @@ def test_add_from_modal_closes_modal_and_updates_card_oob(monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
-def test_add_from_modal_error_keeps_modal_open(monkeypatch) -> None:
+@pytest.mark.parametrize("source", ["card", "modal"])
+@pytest.mark.parametrize(
+    "profile_lookup", ["available", "unavailable", "missing_selection", "unreadable"]
+)
+def test_add_retry_preserves_selected_profile(monkeypatch, source, profile_lookup) -> None:
     _settings(monkeypatch)
 
-    class _Boom:
-        def lookup_by_tmdb(self, tmdb_id: int) -> dict:
-            request = httpx.Request("GET", "http://radarr/api/v3/movie/lookup/tmdb")
-            raise httpx.ConnectError("down", request=request)
+    class _TransientFailureClient(_AddClient):
+        fail_add = True
 
-        def add_movie(self, payload: dict) -> dict:  # pragma: no cover
-            raise AssertionError("should not be reached")
+        def add_movie(self, payload: dict) -> dict:
+            if self.fail_add:
+                assert payload["qualityProfileId"] == 3
+                request = httpx.Request("POST", "http://radarr/api/v3/movie")
+                raise httpx.ConnectError("down", request=request)
+            return super().add_movie(payload)
 
-    app.dependency_overrides[get_radarr_service] = lambda: RadarrService(_Boom())
+        def quality_profiles(self) -> list[dict]:
+            if profile_lookup == "unreadable":
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/html"},
+                    text="<html><body>Maintenance</body></html>",
+                ).json()
+            if profile_lookup == "unavailable":
+                request = httpx.Request("GET", "http://radarr/api/v3/qualityprofile")
+                raise httpx.ConnectError("down", request=request)
+            profiles = [{"id": 1, "name": "Default"}]
+            if profile_lookup == "available":
+                profiles.append({"id": 3, "name": "Nondefault"})
+            return profiles
+
+    client = _TransientFailureClient()
+    app.dependency_overrides[get_radarr_service] = lambda: RadarrService(client)
     try:
         with TestClient(app) as http:
+            form = {"id": 7, "title": "Test Movie", "source": source}
             response = http.post(
-                "/movies/add",
-                data={"id": 7, "title": "Test Movie", "source": "modal"},
+                "/movies/add", data={**form, "quality_profile_id": 3}
             )
-        assert response.status_code == 200
-        # No retarget: the modal stays open and shows the error + Add buttons.
-        assert "hx-retarget" not in response.headers
-        assert 'id="movie-actions-modal-7"' in response.text
-        assert "Could not add the movie" in response.text
-        assert "Add + Search" in response.text
+            assert response.status_code == 200
+            assert "hx-retarget" not in response.headers
+            assert f'id="movie-actions-{source}-7"' in response.text
+            assert "Could not add the movie" in response.text
+            assert "Add + Search" in response.text
+
+            if profile_lookup in {"unavailable", "unreadable"}:
+                assert "<select" not in response.text
+                pattern = r'type="hidden" name="quality_profile_id" value="(\d+)"'
+            else:
+                assert 'name="quality_profile_id"' in response.text
+                assert '<option value="1">Default</option>' in response.text
+                label = "Nondefault" if profile_lookup == "available" else "Profile #3"
+                pattern = rf'<option value="(\d+)" selected>{label}</option>'
+
+            # The modal error response also refreshes the grid card out-of-band.
+            retry_profile_ids = re.findall(pattern, response.text)
+            assert retry_profile_ids == (["3", "3"] if source == "modal" else ["3"])
+
+            client.fail_add = False
+            retry = http.post(
+                "/movies/add",
+                data={
+                    **form,
+                    "quality_profile_id": retry_profile_ids[0],
+                    "search": "true",
+                },
+            )
+            assert retry.status_code == 200
+            assert "Already in Radarr" in retry.text
+            assert client.added["qualityProfileId"] == 3
+            assert client.added["addOptions"] == {"searchForMovie": True}
     finally:
         app.dependency_overrides.clear()
 

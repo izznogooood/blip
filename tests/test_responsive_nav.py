@@ -1,7 +1,7 @@
-"""Tests for the responsive top navigation (Milestone 11, ADR-017).
+"""Tests for the responsive top navigation (ADR-017, revised by ADR-032).
 
-Covers desktop nav, mobile drawer, Alpine state on <body>, and the
-settings-page drawer (which should render tabs only on the main page).
+One header serves every screen size (no mobile drawer), the Movies toolbar is
+visible on phones, and the page is installable as a home-screen app.
 """
 
 from collections.abc import Generator
@@ -97,11 +97,12 @@ def test_desktop_nav_renders_all_tabs() -> None:
         assert label in resp.text
 
 
-def test_desktop_nav_is_hidden_on_mobile() -> None:
-    """Desktop nav carries the ``hidden md:flex`` responsive class."""
+def test_movies_toolbar_is_visible_on_every_screen_size() -> None:
+    """The Movies toolbar is no longer hidden below ``md``."""
     with TestClient(app) as client:
         resp = client.get("/")
-    assert 'hidden md:flex' in resp.text
+    assert '<nav aria-label="Movie lists"' in resp.text
+    assert 'hidden md:flex flex-wrap' not in resp.text
 
 
 def test_desktop_nav_tabs_have_htmx_attributes() -> None:
@@ -131,119 +132,80 @@ def test_desktop_nav_includes_settings_link() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Mobile header / hamburger
+# Single header: no hamburger or drawer
 # ---------------------------------------------------------------------------
 
-def test_mobile_header_shows_on_small_viewports() -> None:
-    """Mobile header row uses ``flex md:hidden`` to show only below md."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert 'flex md:hidden' in resp.text
-
-
-def test_mobile_header_has_hamburger_toggle() -> None:
-    """Mobile header includes a hamburger button with Alpine toggle."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert '@click="navOpen = !navOpen"' in resp.text
-    assert 'aria-label="Toggle navigation"' in resp.text
-    assert 'x-show="!navOpen"' in resp.text  # hamburger icon
-
-
-def test_mobile_header_has_close_icon() -> None:
-    """Mobile header toggle also shows an X icon when nav is open."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert 'x-show="navOpen"' in resp.text  # X icon
-
-
-# ---------------------------------------------------------------------------
-# Mobile drawer
-# ---------------------------------------------------------------------------
-
-def test_mobile_drawer_renders() -> None:
-    """Mobile drawer container and backdrop are present."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert 'x-show="navOpen"' in resp.text
-    assert 'md:hidden fixed inset-x-0 top-0 z-50' in resp.text
-    assert 'z-40 bg-black/50' in resp.text  # backdrop
-
-
-def test_mobile_drawer_renders_all_tabs() -> None:
-    """Mobile drawer includes all five list labels."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    for _, label in MOVIE_LISTS:
-        assert label in resp.text
-
-
-def test_mobile_drawer_tabs_have_htmx_and_redirect_logic() -> None:
-    """Mobile tab buttons carry hx-get and the movie-list detection redirect."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    for list_id, _ in MOVIE_LISTS:
-        assert f'hx-get="/movies?list={list_id}"' in resp.text
-    assert "document.getElementById('movie-list')" in resp.text
-    assert "window.location.href = '/?list=" in resp.text
-
-
-def test_mobile_drawer_has_tmdb_attribution() -> None:
-    """Mobile drawer includes 'Powered by TMDB'. """
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert "Powered by" in resp.text
-    assert "themoviedb.org" in resp.text
-
-
-def test_mobile_drawer_has_settings_link() -> None:
-    """Mobile drawer includes a Settings link with active-state class."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert 'href="/settings"' in resp.text
-    assert "window.location.pathname === '/settings'" in resp.text
-
-
-# ---------------------------------------------------------------------------
-# Mobile drawer genre controls (rendered only when genres are available)
-# ---------------------------------------------------------------------------
-
-def test_mobile_genre_select_renders_when_genres_available() -> None:
-    """Mobile genre dropdown renders when the service returns genres."""
+def test_header_has_no_drawer_or_duplicate_controls() -> None:
+    """Phones use the same header and toolbar as desktop, so nothing is duplicated."""
     app.dependency_overrides[get_movie_service] = lambda: MovieService(_GenreStub())
     try:
         with TestClient(app) as client:
             resp = client.get("/")
-        assert 'id="genre-select-mobile"' in resp.text
-        assert "Action" in resp.text
-        assert "Thriller" in resp.text
     finally:
         app.dependency_overrides.clear()
+    assert "navOpen" not in resp.text
+    assert 'aria-label="Toggle navigation"' not in resp.text
+    assert 'id="genre-select-mobile"' not in resp.text
+    assert 'id="search-input-mobile"' not in resp.text
+    assert resp.text.count('id="genre-select"') == 1
+    assert resp.text.count('id="search-input"') == 1
 
 
-def test_mobile_sort_checkbox_renders_when_genres_available() -> None:
-    """Mobile 'By rating' checkbox renders when genres are available."""
-    app.dependency_overrides[get_movie_service] = lambda: MovieService(_GenreStub())
-    try:
-        with TestClient(app) as client:
-            resp = client.get("/")
-        assert 'id="sort-checkbox-mobile"' in resp.text
-        assert "By rating" in resp.text
-        assert ':disabled="!activeGenre"' in resp.text
-    finally:
-        app.dependency_overrides.clear()
+def test_header_links_have_short_phone_labels() -> None:
+    """Import Issues shortens to Issues and Settings becomes an icon on phones."""
+    with TestClient(app) as client:
+        resp = client.get("/")
+    header = resp.text.split("</header>", maxsplit=1)[0]
+    for path in ("/", "/series", "/downloads", "/settings"):
+        assert header.count(f'href="{path}"') >= 1
+    assert '<span class="md:hidden">Issues</span><span class="hidden md:inline">Import Issues</span>' in header
+    assert '<span class="sr-only md:hidden">Settings</span>' in header
 
 
-def test_mobile_genre_select_filters_empty_value() -> None:
-    """Mobile genre select does not fire when 'All Genres' is selected."""
-    app.dependency_overrides[get_movie_service] = lambda: MovieService(_GenreStub())
-    try:
-        with TestClient(app) as client:
-            resp = client.get("/")
-        assert 'hx-trigger="change[this.value != \'\']"' in resp.text
-    finally:
-        app.dependency_overrides.clear()
+def test_settings_link_is_current_on_settings_page(settings_client: TestClient) -> None:
+    """The Settings link is highlighted with aria-current like the other links."""
+    resp = settings_client.get("/settings")
+    assert 'href="/settings" aria-current="page"' in resp.text
 
+
+def test_tmdb_attribution_in_phone_footer() -> None:
+    """TMDB attribution moves to a footer on phones."""
+    with TestClient(app) as client:
+        resp = client.get("/")
+    footer = resp.text.split("<footer", maxsplit=1)[1]
+    assert "md:hidden" in footer.split(">", maxsplit=1)[0]
+    assert "themoviedb.org" in footer
+
+
+# ---------------------------------------------------------------------------
+# Home-screen app (manifest + icons)
+# ---------------------------------------------------------------------------
+
+def test_page_links_manifest_and_icons() -> None:
+    """Every page carries the manifest and the iOS home-screen tags."""
+    with TestClient(app) as client:
+        resp = client.get("/")
+    assert '/static/manifest.json" />' in resp.text.split('<link rel="manifest" href="', 1)[1][:60]
+    assert '/static/apple-touch-icon.png" />' in resp.text.split('<link rel="apple-touch-icon" href="', 1)[1][:60]
+    assert '<meta name="apple-mobile-web-app-capable" content="yes"' in resp.text
+    assert '<meta name="theme-color" content="#0f172a"' in resp.text
+
+
+def test_manifest_is_installable_and_icons_are_served() -> None:
+    """The manifest opens Blip standalone and every icon it names exists."""
+    with TestClient(app) as client:
+        manifest = client.get("/static/manifest.json").json()
+        assert manifest["display"] == "standalone"
+        assert manifest["start_url"] == "/"
+        sizes = {icon["sizes"] for icon in manifest["icons"]}
+        assert {"192x192", "512x512"} <= sizes
+        for src in {icon["src"] for icon in manifest["icons"]} | {"/static/apple-touch-icon.png"}:
+            assert client.get(src).status_code == 200, src
+
+
+# ---------------------------------------------------------------------------
+# Genre controls (rendered only when genres are available)
+# ---------------------------------------------------------------------------
 
 def test_desktop_genre_select_filters_empty_value() -> None:
     """Desktop genre select does not fire when 'All Genres' is selected."""
@@ -286,24 +248,13 @@ def test_desktop_sort_checkbox_has_htmx_attributes() -> None:
         app.dependency_overrides.clear()
 
 
-def test_mobile_genre_controls_share_hx_include() -> None:
-    """Mobile genre select and checkbox both include each other."""
-    app.dependency_overrides[get_movie_service] = lambda: MovieService(_GenreStub())
-    try:
-        with TestClient(app) as client:
-            resp = client.get("/")
-        assert 'hx-include="#genre-select-mobile, #sort-checkbox-mobile"' in resp.text
-    finally:
-        app.dependency_overrides.clear()
-
-
-def test_mobile_genre_select_not_present_when_service_unconfigured() -> None:
-    """Mobile genre dropdown is absent when the movie service is None."""
+def test_genre_select_not_present_when_service_unconfigured() -> None:
+    """Genre dropdown is absent when the movie service is None."""
     app.dependency_overrides[get_movie_service] = lambda: None
     try:
         with TestClient(app) as client:
             resp = client.get("/")
-        assert 'id="genre-select-mobile"' not in resp.text
+        assert 'id="genre-select"' not in resp.text
     finally:
         app.dependency_overrides.clear()
 
@@ -313,26 +264,12 @@ def test_mobile_genre_select_not_present_when_service_unconfigured() -> None:
 # ---------------------------------------------------------------------------
 
 def test_body_has_alpine_x_data() -> None:
-    """<body> includes x-data with all nav state keys."""
+    """<body> includes x-data with the Movies toolbar state keys."""
     with TestClient(app) as client:
         resp = client.get("/")
-    assert 'x-data="{ navOpen: false, activeTab:' in resp.text
+    assert 'x-data="{ activeTab:' in resp.text
     assert "activeGenre" in resp.text
     assert "sortByRating" in resp.text
-
-
-def test_body_has_scroll_lock_binding() -> None:
-    """<body> has :class binding for overflow-hidden when nav is open."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert ':class="navOpen ? \'overflow-hidden\' : \'\'"' in resp.text
-
-
-def test_body_has_escape_key_handler() -> None:
-    """<body> closes the drawer on Escape key."""
-    with TestClient(app) as client:
-        resp = client.get("/")
-    assert "@keydown.escape.window" in resp.text or '@keydown.escape.window="navOpen = false"' in resp.text
 
 
 # ---------------------------------------------------------------------------
@@ -348,24 +285,24 @@ def test_x_cloak_css_loaded() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Settings page — drawer renders WITHOUT list tabs (regression guard,
+# Settings page renders WITHOUT list tabs (regression guard,
 # see PR #10 review finding #1)
 # ---------------------------------------------------------------------------
 
-def test_settings_page_drawer_has_no_list_tabs(settings_client: TestClient) -> None:
-    """Settings page mobile drawer does NOT render list tabs.
+def test_settings_page_has_no_list_tabs(settings_client: TestClient) -> None:
+    """Settings page does NOT render list tabs.
 
     The settings page provides no ``lists`` template variable, so the
     ``{% if lists %}`` block in base.html is skipped.
     """
     resp = settings_client.get("/settings")
     assert resp.status_code == 200
-    # List labels must not appear in the drawer HTML.
+    # List labels must not appear in the page HTML.
     for _, label in MOVIE_LISTS:
         assert label not in resp.text
 
 
-def test_settings_page_drawer_still_has_settings_link(settings_client: TestClient) -> None:
+def test_settings_page_still_has_settings_link(settings_client: TestClient) -> None:
     """Settings page drawer still shows the Settings link (outside ``{% if lists %}``)."""
     resp = settings_client.get("/settings")
     assert resp.status_code == 200
@@ -373,15 +310,50 @@ def test_settings_page_drawer_still_has_settings_link(settings_client: TestClien
     assert "Settings" in resp.text
 
 
-def test_settings_page_drawer_still_has_tmdb(settings_client: TestClient) -> None:
+def test_settings_page_still_has_tmdb(settings_client: TestClient) -> None:
     """Settings page drawer still shows the TMDB attribution (outside ``{% if lists %}``)."""
     resp = settings_client.get("/settings")
     assert resp.status_code == 200
     assert "themoviedb.org" in resp.text
 
 
-def test_settings_page_drawer_still_has_back_link(settings_client: TestClient) -> None:
+def test_settings_page_still_has_back_link(settings_client: TestClient) -> None:
     """Settings page includes the ``← Back`` link to the main page."""
     resp = settings_client.get("/settings")
     assert resp.status_code == 200
     assert "Back" in resp.text or "back" in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Phone toolbar: one swipe row, then a full-width search (ADR-032)
+# ---------------------------------------------------------------------------
+
+_SWIPE_ROW = 'class="swipe-row relative -mx-4 flex items-center gap-2 overflow-x-auto overscroll-x-contain px-4 md:contents"'
+
+
+def test_movies_toolbar_has_one_swipe_row_and_full_width_search() -> None:
+    """Tabs and genre share one swipe row; the search sits on its own row after it."""
+    app.dependency_overrides[get_movie_service] = lambda: MovieService(_GenreStub())
+    try:
+        with TestClient(app) as client:
+            resp = client.get("/")
+    finally:
+        app.dependency_overrides.clear()
+    toolbar = resp.text.split('<nav aria-label="Movie lists"', 1)[1].split("</nav>", 1)[0]
+    assert toolbar.count("swipe-row") == 1
+    swipe, search = toolbar.split(_SWIPE_ROW, 1)[1].rsplit('<div class="w-full md:ml-auto md:w-auto">', 1)
+    assert 'id="genre-select"' in swipe
+    assert 'hx-get="/movies?list=in_theaters"' in swipe
+    assert 'id="search-input"' in search
+
+
+def test_css_and_js_urls_carry_a_content_version() -> None:
+    """A content hash on the asset URLs stops phones from keeping a stale copy."""
+    from app.main import asset_version
+
+    with TestClient(app) as client:
+        resp = client.get("/")
+    version = asset_version()
+    assert len(version) == 10
+    assert f"/static/app.css?v={version}" in resp.text
+    assert f"/static/app.js?v={version}" in resp.text

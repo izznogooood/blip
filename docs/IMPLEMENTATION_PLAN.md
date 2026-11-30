@@ -4,6 +4,10 @@ Build in small vertical slices. One milestone per session. Keep the app runnable
 
 ## Progress
 
+Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
+
+### v1
+
 | Milestone | Status |
 |---|---|
 | 1. Project skeleton | ✅ Complete |
@@ -19,11 +23,28 @@ Build in small vertical slices. One milestone per session. Keep the app runnable
 | 11. Responsive Top Navigation | ✅ Complete |
 | 12. Fix missing-movies search filter | ✅ Complete |
 
-Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
+### v2
+
+| Milestone | Status |
+|---|---|
+| [13. Movie workflow fixes](ARCHIVES.md#milestone-13-movie-workflow-fixes) | ✅ Complete |
+| [14. Optional Sonarr connection](ARCHIVES.md#milestone-14-optional-sonarr-connection) | ✅ Complete |
+| [15. Downloads needing attention](ARCHIVES.md#milestone-15-downloads-needing-attention) | ✅ Complete |
+| [16. Series discovery and season controls](ARCHIVES.md#milestone-16-series-discovery-and-season-controls) | ✅ Complete |
+| [17. Reviewed release replacement](ARCHIVES.md#milestone-17-reviewed-release-replacement) | ✅ Complete |
+| [18. v2 README showcase](ARCHIVES.md#milestone-18-v2-readme-showcase) | ✅ Complete |
+
+### After v2
+
+Feature requests and bug reports are tracked in [GitHub Issues](https://github.com/izznogooood/blip/issues).
 
 ## Active milestone
 
-(Milestone 12 complete — no active milestone.)
+None.
+
+## Session workflow
+
+Follow the [milestone workflow in CLAUDE.md](../CLAUDE.md#milestone-path).
 
 ## Adding a milestone
 
@@ -32,9 +53,7 @@ Status: ⬜ Not started · 🚧 In progress · ✅ Complete · ❌ Scrapped
 2. Add a row to the Progress table (next number, status ⬜). For a body of work spanning several
    slices, add a `### v2` group heading and a small cluster of rows (12, 13, …).
 3. Copy the template below into **Active milestone** and fill in Goal/Plan/Files/Tests.
-4. Build per CLAUDE.md's Milestone path. On completion: flip the row to ✅, move the filled-in
-   spec from **Active milestone** to docs/ARCHIVES.md, reset Active to the placeholder, and leave
-   ≤5 one-line handoff bullets.
+4. Follow the [milestone workflow in CLAUDE.md](../CLAUDE.md#milestone-path) to build and close out the milestone.
 
 ## Milestone template
 
@@ -46,10 +65,3 @@ Files: <files to create/change>
 Tests: <what pytest coverage proves it works>
 ADRs: <new architectural choices → add an ADR to docs/DECISIONS.md>
 ```
-
-## Handoff notes
-
-- Milestones 1–12 complete. Two post-milestone HTMX v2 bug fixes applied (commits `230d6b7`, `1fa924c`) — see ADR-018 in docs/DECISIONS.md for the rules and rationale.
-- Desktop genre controls now match the mobile pattern: each element owns its own HTMX attributes (`hx-get`, `hx-trigger`, `hx-include`); avoid the `from:` modifier in HTMX v2.
-- Title search: `GET /movies?query=` is a third mode of the movies endpoint (precedence query > genre_id > list), reusing the grid/Load More/modal/add pipeline. Backed by `TMDBClient.search` → `/search/movie` and `MovieService.search`. Search box in desktop nav + mobile drawer.
-- Radarr search: `search_missing()` now fetches the library, filters for monitored+missing+available, then sends `MoviesSearch` with explicit IDs (ADR-021). `filterKey`/`filterValue` removed from `command()` — Radarr silently ignored them.

@@ -17,7 +17,7 @@ from app.services.search_schedule_service import (
     SCHEDULE_OPTIONS,
     SearchScheduleService,
 )
-from app.services.settings_service import SettingsService
+from app.services.settings_service import InvalidSonarrURL, SettingsService, SonarrAPIKeyRequired
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,12 @@ def get_settings_service(
     session: Session = Depends(get_session),
 ) -> SettingsService:
     return SettingsService(session)
+
+
+def load_setup_status(request: Request, service: SettingsService = Depends(get_settings_service)) -> None:
+    """Flag when neither Radarr nor Sonarr is configured, for the base.html banner."""
+    sonarr = service.resolve_sonarr()
+    request.state.arr_missing = not (service.resolve().radarr_configured or (sonarr.base_url and sonarr.api_key))
 
 
 def get_schedule_service(
@@ -94,11 +100,14 @@ def _schedule_context(schedule_service: SearchScheduleService) -> dict[str, obje
 def settings_page(
     request: Request,
     saved: bool = False,
+    sonarr_saved: bool = False,
     service: SettingsService = Depends(get_settings_service),
     schedule_service: SearchScheduleService = Depends(get_schedule_service),
 ) -> HTMLResponse:
     row = service.get_row()
     resolved = service.resolve()
+    sonarr_row = service.get_sonarr_row()
+    sonarr = service.resolve_sonarr()
     options = _radarr_options_context(
         resolved.radarr_base_url,
         resolved.radarr_api_key,
@@ -116,25 +125,33 @@ def settings_page(
         "row": row,
         "resolved": resolved,
         "minimum_availability_options": MINIMUM_AVAILABILITY_OPTIONS,
-        "options": options,
+        **options,
         "saved": saved,
+        "sonarr_saved": sonarr_saved,
+        "sonarr_base_url": sonarr.base_url if sonarr_row and sonarr_row.base_url else None,
+        "sonarr_effective_url": sonarr.base_url,
+        "sonarr_key_saved": bool(sonarr_row and sonarr_row.api_key),
+        "sonarr_key_configured": bool(sonarr.api_key),
+        "sonarr_options": {
+            **service.sonarr_options(),
+            "current_root_folder": sonarr_row.default_root_folder if sonarr_row else None,
+            "current_profile_id": sonarr_row.default_quality_profile_id if sonarr_row else None,
+        },
         **_schedule_context(schedule_service),
     }
     return templates.TemplateResponse(request, "settings.html", context)
 
 
-@router.get("/settings/radarr-options", response_class=HTMLResponse)
+@router.post("/settings/radarr-options", response_class=HTMLResponse)
 def radarr_options(
     request: Request,
-    radarr_base_url: str = "",
-    radarr_api_key: str = "",
+    radarr_base_url: str = Form(""),
+    radarr_api_key: str = Form(""),
     service: SettingsService = Depends(get_settings_service),
 ) -> HTMLResponse:
     """HTMX endpoint: render the Radarr dropdowns for the given credentials.
 
-    The form sends the live credential inputs; when they are blank we fall back
-    to the resolved (DB → env) settings so the dropdowns also populate on first
-    page load.
+    Blank form inputs fall back to the resolved (DB → env) settings.
     """
     resolved = service.resolve()
     base_url = radarr_base_url.strip() or resolved.radarr_base_url
@@ -180,6 +197,60 @@ def save_settings(
     schedule_service.set_schedule(radarr_search_schedule)
     # PRG: redirect so a refresh doesn't re-submit the form.
     return RedirectResponse("/settings?saved=true", status_code=303)
+
+
+@router.post("/settings/sonarr", response_class=HTMLResponse, response_model=None)
+def save_sonarr_settings(
+    sonarr_base_url: str = Form(""),
+    sonarr_api_key: str = Form(""),
+    sonarr_default_root_folder: str = Form(""),
+    sonarr_default_quality_profile_id: int | None = Form(None),
+    sonarr_defaults_included: bool = Form(False),
+    service: SettingsService = Depends(get_settings_service),
+) -> HTMLResponse | RedirectResponse:
+    # The combined form includes this marker even when both defaults are cleared.
+    defaults = None
+    if sonarr_defaults_included:
+        defaults = (sonarr_default_root_folder, sonarr_default_quality_profile_id)
+    try:
+        service.save_sonarr_settings(sonarr_base_url, sonarr_api_key, defaults=defaults)
+    except (InvalidSonarrURL, SonarrAPIKeyRequired) as exc:
+        return HTMLResponse(str(exc), status_code=400)
+    return RedirectResponse("/settings?sonarr_saved=true#sonarr", status_code=303)
+
+
+@router.post("/settings/sonarr/test", response_class=HTMLResponse)
+def test_sonarr_connection(
+    sonarr_base_url: str = Form(""),
+    sonarr_api_key: str = Form(""),
+    service: SettingsService = Depends(get_settings_service),
+) -> HTMLResponse:
+    return HTMLResponse(service.test_sonarr_connection(sonarr_base_url, sonarr_api_key))
+
+
+@router.post("/settings/sonarr/options", response_class=HTMLResponse)
+def sonarr_options(
+    request: Request,
+    sonarr_base_url: str = Form(""),
+    sonarr_api_key: str = Form(""),
+    sonarr_default_root_folder: str | None = Form(None),
+    sonarr_default_quality_profile_id: int | None = Form(None),
+    keep_selection: bool = Form(False),
+    service: SettingsService = Depends(get_settings_service),
+) -> HTMLResponse:
+    row = service.get_sonarr_row()
+    if row and not keep_selection:
+        sonarr_default_root_folder = row.default_root_folder
+        sonarr_default_quality_profile_id = row.default_quality_profile_id
+    return templates.TemplateResponse(
+        request,
+        "partials/settings_sonarr_options.html",
+        {"sonarr_options": {
+            **service.sonarr_options(sonarr_base_url, sonarr_api_key),
+            "current_root_folder": sonarr_default_root_folder,
+            "current_profile_id": sonarr_default_quality_profile_id,
+        }},
+    )
 
 
 @router.post("/settings/run-search-now", response_class=HTMLResponse)

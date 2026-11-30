@@ -1,4 +1,5 @@
 import logging
+from json import JSONDecodeError
 from pathlib import Path
 
 import httpx
@@ -106,14 +107,14 @@ def _annotate_radarr(
 def _quality_profiles(radarr: RadarrService | None) -> list:
     """Fetch Radarr quality profiles for the per-movie override dropdown.
 
-    Fail-soft: a Radarr outage or missing config yields an empty list, in
-    which case the Add form just uses the configured default profile.
+    If profiles are unavailable, the Add form uses the retry selection when
+    present and otherwise falls back to the configured default profile.
     """
     if radarr is None:
         return []
     try:
         return radarr.quality_profiles()
-    except httpx.HTTPError:
+    except (httpx.HTTPError, JSONDecodeError):
         return []
 
 
@@ -168,7 +169,7 @@ def movies(
             else LIST_DESCRIPTIONS.get(list)
         ),
         "quality_profiles": _quality_profiles(radarr),
-        "default_quality_profile_id": resolved.radarr_default_quality_profile_id,
+        "selected_quality_profile_id": resolved.radarr_default_quality_profile_id,
     }
 
     if service is None:
@@ -250,12 +251,13 @@ def add_movie(
         id=id, title=title, year=year, rating=rating, poster_url=poster_url
     )
     add_error: str | None = None
+    profile_id = quality_profile_id
 
     if radarr is None:
         add_error = "Radarr is not configured. Check your settings."
     else:
         resolved = SettingsService(session).resolve()
-        profile_id = quality_profile_id or resolved.radarr_default_quality_profile_id
+        profile_id = profile_id or resolved.radarr_default_quality_profile_id
         root_folder = resolved.radarr_default_root_folder
         if not profile_id or not root_folder:
             add_error = (
@@ -280,6 +282,12 @@ def add_movie(
                 add_error = "Could not add the movie to Radarr. Please try again."
 
     context: dict[str, object] = {"movie": movie, "add_error": add_error}
+    if add_error is not None:
+        context.update(
+            quality_profiles=_quality_profiles(radarr),
+            selected_quality_profile_id=profile_id,
+            retry_quality_profile_id=quality_profile_id,
+        )
 
     if source == "modal":
         if add_error is None:
@@ -322,7 +330,7 @@ def movie_modal(
         "movie": None,
         "error": None,
         "quality_profiles": _quality_profiles(radarr),
-        "default_quality_profile_id": resolved.radarr_default_quality_profile_id,
+        "selected_quality_profile_id": resolved.radarr_default_quality_profile_id,
     }
 
     if service is None:

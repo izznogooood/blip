@@ -1,9 +1,13 @@
+import httpx
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
+from app.clients.sonarr_client import SonarrClient
 from app.core.config import Settings
 from app.core.config import settings as env_settings
 from app.models.settings import SETTINGS_ROW_ID, AppSettings
-from app.schemas.settings import ResolvedSettings
+from app.models.sonarr_settings import SonarrSettings
+from app.schemas.settings import ResolvedSettings, ResolvedSonarrSettings
 
 # Fields that are both stored in the DB row and present on the env config, in
 # the order they map onto :class:`ResolvedSettings`.
@@ -15,6 +19,15 @@ _FIELDS: tuple[str, ...] = (
     "radarr_default_quality_profile_id",
     "radarr_default_minimum_availability",
 )
+
+
+class SonarrAPIKeyRequired(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Enter a Sonarr API key when changing the scheme, host, or port.")
+
+
+class InvalidSonarrURL(ValueError):
+    pass
 
 
 class SettingsService:
@@ -63,3 +76,151 @@ class SettingsService:
             setattr(row, field, value)
         self._session.commit()
         return row
+
+    def get_sonarr_row(self) -> SonarrSettings | None:
+        return self._session.get(SonarrSettings, SETTINGS_ROW_ID)
+
+    def resolve_sonarr(self) -> ResolvedSonarrSettings:
+        row = self.get_sonarr_row()
+        base_url = (row.base_url if row else None) or self._env.sonarr_base_url
+        if base_url and _sonarr_url_error(base_url):
+            base_url = None
+        api_key = row.api_key if row else None
+        if not api_key and _sonarr_origin(base_url) == _sonarr_origin(self._env.sonarr_base_url):
+            api_key = self._env.sonarr_api_key
+        return ResolvedSonarrSettings(
+            base_url=base_url,
+            api_key=api_key,
+            default_root_folder=(
+                (row.default_root_folder if row else None) or self._env.sonarr_default_root_folder
+            ),
+            default_quality_profile_id=(
+                row.default_quality_profile_id if row and row.default_quality_profile_id is not None
+                else self._env.sonarr_default_quality_profile_id
+            ),
+        )
+
+    def save_sonarr_settings(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        defaults: tuple[str, int | None] | None = None,
+    ) -> None:
+        base_url = base_url.strip()
+        destination = base_url or self._env.sonarr_base_url
+        if destination and (error := _sonarr_url_error(destination)):
+            raise InvalidSonarrURL(error)
+        values: dict[str, str | int | None] = {"base_url": base_url or None}
+        key = api_key.strip()
+        same_configured_url = None
+        if key:
+            values["api_key"] = key
+        else:
+            row = self.get_sonarr_row()
+            stored_url = row.base_url if row else None
+            configured_url = stored_url or self._env.sonarr_base_url
+            if _sonarr_origin(destination) != _sonarr_origin(configured_url):
+                raise SonarrAPIKeyRequired()
+            # A concurrent save must not move a newly stored key to this URL.
+            same_configured_url = SonarrSettings.base_url.is_(stored_url)
+        if defaults is not None:
+            root_folder, quality_profile_id = defaults
+            values["default_root_folder"] = root_folder or None
+            values["default_quality_profile_id"] = quality_profile_id
+        statement = (
+            insert(SonarrSettings)
+            .values(id=SETTINGS_ROW_ID, **values)
+            .on_conflict_do_update(index_elements=["id"], set_=values, where=same_configured_url)
+            .returning(SonarrSettings)
+        )
+        saved = self._session.scalars(statement, execution_options={"populate_existing": True}).one_or_none()
+        if saved is None:
+            self._session.rollback()
+            raise SonarrAPIKeyRequired()
+        self._session.commit()
+
+    def sonarr_options(self, base_url: str = "", api_key: str = "") -> dict[str, object]:
+        context: dict[str, object] = {
+            "env_root_folder": self._env.sonarr_default_root_folder,
+            "env_profile_id": self._env.sonarr_default_quality_profile_id,
+            "root_folders": [],
+            "profiles": {},
+        }
+        resolved = self.resolve_sonarr()
+        base_url = base_url.strip() or resolved.base_url
+        api_key = api_key.strip()
+        if not api_key:
+            if _sonarr_origin(base_url) != _sonarr_origin(resolved.base_url):
+                return {**context, "error": str(SonarrAPIKeyRequired())}
+            api_key = resolved.api_key
+        if not base_url or not api_key:
+            return {**context, "error": "Enter a Sonarr URL and API key, then load the options."}
+
+        try:
+            if error := _sonarr_url_error(base_url):
+                return {**context, "error": error}
+            client = SonarrClient(base_url, api_key)
+            return {
+                **context,
+                "root_folders": [folder.path for folder in client.root_folders()],
+                "profiles": {profile.id: profile.name for profile in client.quality_profiles()},
+            }
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+            return {
+                **context,
+                "error": "Could not load options from Sonarr. Check the connection and try again.",
+            }
+
+    def test_sonarr_connection(self, base_url: str, api_key: str) -> str:
+        resolved = self.resolve_sonarr()
+        base_url = base_url.strip() or resolved.base_url
+        api_key = api_key.strip()
+        if not api_key:
+            if _sonarr_origin(base_url) != _sonarr_origin(resolved.base_url):
+                return str(SonarrAPIKeyRequired())
+            api_key = resolved.api_key
+        if not base_url or not api_key:
+            return "Enter a Sonarr URL and API key to test the connection."
+
+        try:
+            if error := _sonarr_url_error(base_url):
+                return error
+            status = SonarrClient(base_url, api_key).system_status()
+        except httpx.TimeoutException:
+            return "The Sonarr connection timed out."
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                return "Sonarr rejected the API key."
+            return "Sonarr returned an HTTP error. Check the base URL."
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+            return "Could not connect to Sonarr. Check the base URL and API key."
+
+        if not isinstance(status, dict) or status.get("appName") != "Sonarr":
+            return "The server did not return a Sonarr status response."
+        return "Connected to Sonarr."
+
+
+def _sonarr_url_error(base_url: str) -> str | None:
+    try:
+        url = httpx.URL(base_url)
+    except (httpx.InvalidURL, ValueError):
+        return "Enter a valid HTTP or HTTPS base URL for Sonarr."
+    if url.scheme not in ("http", "https") or not url.host:
+        return "Enter an HTTP or HTTPS base URL for Sonarr."
+    if url.userinfo or url.query or url.fragment:
+        return "Enter the Sonarr base URL without credentials, query parameters, or a fragment."
+    return None
+
+
+def _sonarr_origin(base_url: str | None) -> tuple[str, str, int] | None:
+    if not base_url:
+        return None
+    try:
+        url = httpx.URL(base_url)
+    except (httpx.InvalidURL, ValueError):
+        return None
+    if url.scheme not in ("http", "https") or not url.host:
+        return None
+    port = url.port if url.port is not None else (443 if url.scheme == "https" else 80)
+    return url.scheme, url.host, port

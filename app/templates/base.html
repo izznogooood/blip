@@ -1,3 +1,29 @@
+{% set badge_count = download_issue_count | default(request.app.state.download_issue_count) %}
+{% macro download_badge() -%}
+{%- if badge_count is none or badge_count.state == 'unavailable' -%}
+  {%- set display = '?' -%}
+  {%- set description = 'Import issue count unavailable.' -%}
+{%- else -%}
+  {%- set label = '1 import issue' if badge_count.count == 1 else badge_count.count ~ ' import issues' -%}
+  {%- if badge_count.state == 'partial' -%}
+    {%- set display = badge_count.count ~ '+' -%}
+    {%- set description = 'At least ' ~ label ~ '. Some queues are unavailable.' -%}
+  {%- else -%}
+    {%- set display = badge_count.count -%}
+    {%- set description = label -%}
+  {%- endif -%}
+{%- endif -%}
+<span data-downloads-badge title="{{ description }}" class="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-xs font-semibold text-slate-900">
+  <span aria-hidden="true">{{ display }}</span><span class="sr-only">{{ description }}</span>
+</span>
+{%- endmacro %}
+{% macro nav_link(path, label) %}
+  <a href="{{ path }}"{% if request.url.path == path %} aria-current="page"{% endif %}
+     class="inline-flex items-center rounded-md bg-slate-800 px-2.5 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-700 md:px-3 aria-[current=page]:bg-slate-100 aria-[current=page]:text-slate-900">
+    {{ caller() if caller else label }}
+  </a>
+{% endmacro %}
+{% set tmdb_logo = url_for('static', path='blue_square.svg') %}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -6,6 +32,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
 
+  {# Home-screen app: the manifest covers Android/Chrome, the apple-* tags iOS Safari. #}
+  <link rel="manifest" href="{{ url_for('static', path='manifest.json') }}" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='icon.svg') }}" />
+  <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Blip" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+
   <!-- Tailwind CSS (CDN, v1 — no build pipeline) -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- HTMX -->
@@ -13,175 +49,52 @@
   <!-- Alpine.js -->
   <script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
 
-  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ request.app.state.asset_version }}" />
 </head>
 
 <body
   class="min-h-screen bg-slate-900 text-slate-100"
-  x-data="{ navOpen: false, activeTab: 'in_theaters', activeGenre: '', sortByRating: false, searchQuery: '' }"
-  :class="navOpen ? 'overflow-hidden' : ''"
-  @keydown.escape.window="navOpen = false"
+  x-data="{ activeTab: 'in_theaters', activeGenre: '', sortByRating: false, searchQuery: '' }"
 >
+  {# One header for every screen size: four links fit on a phone, so there is no drawer. #}
   <header class="border-b border-slate-800">
-    <div class="mx-auto max-w-6xl px-4 py-4">
-      {# Desktop header #}
-      <div class="hidden md:flex items-center justify-between">
-        <a href="/" class="flex items-center gap-1.5">
-          <span class="text-2xl font-bold tracking-tight">{{ app_name }}</span>
-        </a>
-        <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1.5">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 md:py-4">
+      <div class="flex items-center gap-4">
+        <a href="/" class="text-2xl font-bold tracking-tight">{{ app_name }}</a>
+        <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" class="hidden items-center gap-1.5 md:flex">
           <span class="text-xs text-slate-400">Powered by</span>
-          <img src="{{ url_for('static', path='blue_square.svg') }}" alt="The Movie Database (TMDB)" class="h-3 w-auto" />
-        </a>
-        <a href="/settings"
-          class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-700">
-          Settings
+          <img src="{{ tmdb_logo }}" alt="The Movie Database (TMDB)" class="h-3 w-auto" />
         </a>
       </div>
-
-      {# Mobile header #}
-      <div class="flex md:hidden items-center justify-between">
-        <a href="/" class="flex items-center gap-1.5">
-          <span class="text-2xl font-bold tracking-tight">{{ app_name }}</span>
-        </a>
-        <button x-cloak @click="navOpen = !navOpen" class="p-1.5 text-slate-300 hover:text-slate-100 focus:outline-none" aria-label="Toggle navigation">
-          <svg x-show="!navOpen" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-          <svg x-show="navOpen" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
+      <nav aria-label="Main navigation" class="flex items-center gap-1.5 md:gap-2">
+        {{ nav_link('/', 'Movies') }}
+        {{ nav_link('/series', 'Series') }}
+        {% call nav_link('/downloads', '') %}<span class="md:hidden">Issues</span><span class="hidden md:inline">Import Issues</span>{{ download_badge() }}{% endcall %}
+        {% call nav_link('/settings', '') %}<span class="hidden md:inline">Settings</span><svg class="h-5 w-5 md:hidden" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg><span class="sr-only md:hidden">Settings</span>{% endcall %}
+      </nav>
     </div>
   </header>
 
-  {# Mobile drawer backdrop #}
-  <div x-show="navOpen" @click="navOpen = false"
-       class="md:hidden fixed inset-0 z-40 bg-black/50">
-  </div>
-
-  {# Mobile drawer #}
-  <div x-show="navOpen"
-       x-transition:enter="transition ease-out duration-200"
-       x-transition:enter-start="opacity-0 -translate-y-2"
-       x-transition:enter-end="opacity-100 translate-y-0"
-       x-transition:leave="transition ease-in duration-150"
-       x-transition:leave-start="opacity-100 translate-y-0"
-       x-transition:leave-end="opacity-0 -translate-y-2"
-       class="md:hidden fixed inset-x-0 top-0 z-50 bg-slate-900 border-b border-slate-800 shadow-lg max-h-screen overflow-y-auto pt-16">
-    <div class="mx-auto max-w-6xl px-4 py-4 space-y-3">
-      {# Close button #}
-      <div class="flex justify-end">
-        <button @click="navOpen = false" class="p-1 text-slate-400 hover:text-slate-200 focus:outline-none" aria-label="Close navigation">
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-
-      {# Title search (mobile): a non-empty query takes over the grid. #}
-      <div class="space-y-2">
-        <input id="search-input-mobile"
-          name="query"
-          type="search"
-          placeholder="Search movies…"
-          x-model="searchQuery"
-          @keyup="if ($event.target.value.trim()) { activeTab = ''; activeGenre = ''; }"
-          hx-get="/movies"
-          hx-target="#movie-list"
-          hx-swap="innerHTML"
-          hx-trigger="keyup[this.value.trim().length > 1] changed delay:400ms, search"
-          hx-indicator="#list-loading"
-          class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:border-slate-500 focus:outline-none"
-        >
-      </div>
-
-      {% if lists %}
-      <div class="space-y-1">
-        {% for id, label in lists %}
-        <button
-          @click="document.getElementById('movie-list')
-            ? (activeTab = '{{ id }}', activeGenre = '', sortByRating = false, searchQuery = '', navOpen = false)
-            : (window.location.href = '/?list={{ id }}')"
-          :class="activeGenre === '' && activeTab === '{{ id }}' && document.getElementById('movie-list')
-            ? 'bg-slate-100 text-slate-900'
-            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'"
-          class="block w-full text-left rounded-md px-3 py-2 text-sm font-medium transition-colors"
-          hx-get="/movies?list={{ id }}"
-          hx-target="#movie-list"
-          hx-swap="innerHTML"
-          hx-indicator="#list-loading"
-        >
-          {{ label }}
-        </button>
-        {% endfor %}
-      </div>
-      {% endif %}
-
-      {% if genres %}
-      <div class="space-y-2 pt-2 border-t border-slate-800">
-        <select id="genre-select-mobile"
-          name="genre_id"
-          x-model="activeGenre"
-          @change="activeTab = ''; searchQuery = ''"
-          hx-get="/movies"
-          hx-target="#movie-list"
-          hx-swap="innerHTML"
-          hx-trigger="change[this.value != '']"
-          hx-include="#genre-select-mobile, #sort-checkbox-mobile"
-          hx-indicator="#list-loading"
-          class="w-full rounded-md bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-200 focus:border-slate-500 focus:outline-none"
-        >
-          <option value="">All Genres</option>
-          {% for genre in genres %}
-          <option value="{{ genre.id }}">{{ genre.name }}</option>
-          {% endfor %}
-        </select>
-        <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer select-none"
-               :class="activeGenre ? 'text-slate-300' : 'text-slate-600'">
-          <input id="sort-checkbox-mobile"
-            type="checkbox"
-            name="sort_by_rating"
-            value="true"
-            x-model="sortByRating"
-            hx-get="/movies"
-            hx-target="#movie-list"
-            hx-swap="innerHTML"
-            hx-trigger="change"
-            hx-include="#genre-select-mobile, #sort-checkbox-mobile"
-            hx-indicator="#list-loading"
-            class="rounded border-slate-600 bg-slate-800 text-amber-400 focus:ring-0 focus:ring-offset-0"
-            :disabled="!activeGenre"
-          >
-          By rating
-        </label>
-      </div>
-      {% endif %}
-
-      <div class="pt-2 border-t border-slate-800 space-y-2">
-        <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer"
-           @click="navOpen = false"
-           class="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-300">
-          <span>Powered by</span>
-          <img src="{{ url_for('static', path='blue_square.svg') }}" alt="TMDB" class="h-3 w-auto" />
-        </a>
-        <a href="/settings"
-           @click="navOpen = false"
-           :class="window.location.pathname === '/settings'
-             ? 'block rounded-md bg-slate-100 text-slate-900 px-3 py-2 text-sm font-medium'
-             : 'block rounded-md bg-slate-800 text-slate-300 hover:bg-slate-700 px-3 py-2 text-sm font-medium'">
-          Settings
-        </a>
-      </div>
+<main class="mx-auto max-w-6xl px-4 py-8">
+    {% if request.state.arr_missing %}
+    <div role="status" data-setup-notice class="mb-6 rounded-md border border-amber-700 bg-amber-900/30 px-4 py-3 text-sm text-amber-100">
+      Connect Radarr or Sonarr in <a href="/settings" class="font-semibold underline hover:text-white">Settings</a>
+      to add movies or shows, manage seasons, or review imports. Without one, Blip can only browse.
     </div>
-  </div>
-
-  <main class="mx-auto max-w-6xl px-4 py-8">
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 
-  <script src="{{ url_for('static', path='app.js') }}"></script>
+  {# TMDB attribution sits in the header on desktop; phones have no room for it there. #}
+  <footer class="mx-auto max-w-6xl px-4 pb-8 md:hidden">
+    <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1.5 text-xs text-slate-400">
+      <span>Powered by</span>
+      <img src="{{ tmdb_logo }}" alt="The Movie Database (TMDB)" class="h-3 w-auto" />
+    </a>
+  </footer>
+
+  <script src="{{ url_for('static', path='app.js') }}?v={{ request.app.state.asset_version }}"
+    {% if badge_count is none %}data-downloads-pending{% endif %}></script>
 </body>
 
 </html>

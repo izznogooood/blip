@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Replacement result · {{ app_name }}{% endblock %}
+
+{% block content %}
+{% set is_pack = replacement.provider == 'sonarr' %}
+{% set provider_name = 'Sonarr' if is_pack else 'Radarr' %}
+<section class="mx-auto max-w-2xl space-y-5">
+  <h1 class="text-xl font-semibold">Replacement result</h1>
+  <div>
+    <h2 class="break-words font-semibold text-slate-200">{{ replacement.target_title }}</h2>
+    <p class="break-words text-sm text-slate-300">{{ replacement.release_title }}</p>
+  </div>
+  <div class="rounded-md border border-slate-700 p-4 text-sm text-slate-200">
+    {% if replacement.stage == 'search_queued' %}
+    <p>{{ provider_name }} removed and blocklisted the release and accepted the search for {{ 'the missing episodes' if is_pack else 'this movie' }}.</p>
+    {% elif replacement.stage == 'file_present' %}
+    <p>{{ provider_name }} removed and blocklisted the release. {{ 'All affected episodes already have files' if is_pack else 'The movie already has a file' }}, so a search was skipped.</p>
+    {% elif replacement.stage == 'delete_rejected' %}
+    <p>{{ provider_name }} rejected the removal request. Blip did not submit a search.</p>
+    {% elif replacement.stage == 'search_failed' %}
+    <p>{{ provider_name }} removed and blocklisted the release, then rejected the search request.</p>
+    {% elif replacement.stage == 'file_check_failed' %}
+    <p>{{ provider_name }} removed and blocklisted the release. Blip could not verify {{ 'which affected episodes have files' if is_pack else 'whether the movie has a file' }}, so a search was skipped.</p>
+    {% else %}
+    <h3 class="font-semibold text-amber-200">Outcome unknown</h3>
+    {% if replacement.stage in ('deleting', 'delete_unknown') %}
+    <p class="mt-1">Blip has no recorded acknowledgement of removal. Check {{ provider_name }} and the download client before taking further action.</p>
+    {% else %}
+    <p class="mt-1">{{ provider_name }} acknowledged removal. Check {{ provider_name }}’s search activity before taking further action.</p>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% if can_retry %}
+  <form method="post" action="{{ url_for('retry_replacement_search', replacement_id=replacement.id).path }}">
+    <input type="hidden" name="attempt" value="{{ replacement.attempt }}">
+    <input type="hidden" name="confirmation" value="{{ replacement.confirmation }}">
+    <button type="submit" class="rounded-md bg-sky-800 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700">Retry search</button>
+  </form>
+  {% endif %}
+  <a class="inline-block text-sm font-medium text-sky-300 underline hover:text-sky-200" href="{{ url_for('downloads_page').path }}">Back to Import Issues</a>
+</section>
+{% endblock %}

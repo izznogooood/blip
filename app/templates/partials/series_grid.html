@@ -1,0 +1,10 @@
+{% if query %}
+<h1 class="mb-5 text-2xl font-semibold">Series Search</h1>
+{% elif caption %}
+<h1 class="mb-4 text-sm text-slate-400">{{ caption }}</h1>
+{% else %}
+<h1 class="sr-only">{{ list_label }}</h1>
+{% endif %}
+<div id="series-cards" class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+  {% include "partials/series_results.html" %}
+</div>

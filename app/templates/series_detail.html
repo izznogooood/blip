@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}{{ detail.series.title if detail else "Series" }} · {{ app_name }}{% endblock %}
+
+{% macro profile_select(select_id, selected_id) %}
+<select id="{{ select_id }}" name="quality_profile_id" required
+        class="mt-1 w-full max-w-lg rounded-md border border-slate-700 bg-slate-800 px-3 py-2">
+  {% if selected_id is none %}
+  <option value="" disabled selected>Choose a TV quality profile</option>
+  {% elif selected_id not in (profiles | map(attribute="id") | list) %}
+  <option value="{{ selected_id }}" selected>Profile #{{ selected_id }}{% if selected_id == default_profile_id %} (default){% endif %}</option>
+  {% endif %}
+  {% for profile in profiles %}
+  <option value="{{ profile.id }}"{% if profile.id == selected_id %} selected{% endif %}>{{ profile.name }}{% if profile.id == default_profile_id %} (default){% endif %}</option>
+  {% endfor %}
+</select>
+{% if profiles_error %}
+<p role="status" class="mt-1 text-sm text-amber-200">{{ profiles_error }}</p>
+{% elif not profiles %}
+<p role="status" class="mt-1 text-sm text-slate-400">No TV quality profiles were returned by Sonarr.</p>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+<a href="/series{% if list_qs %}?{{ list_qs }}{% endif %}"
+   class="mb-5 inline-block text-sm text-slate-300 hover:text-white">← {{ "Back to search" if query else "Back to Series" }}</a>
+
+{% if management_error %}
+<p role="alert" class="mb-4 rounded-md border border-amber-700/50 bg-amber-900/20 px-4 py-3 text-amber-200">{{ management_error }}</p>
+{% elif management_notice %}
+<p role="status" class="mb-4 rounded-md border border-slate-700 bg-slate-800 px-4 py-3 text-slate-200">{{ management_notice }}</p>
+{% endif %}
+
+{% if error %}
+<h1 class="mb-4 text-2xl font-semibold">Series details</h1>
+<p role="status" class="rounded-md border border-amber-700/50 bg-amber-900/20 px-4 py-3 text-amber-200">{{ error }}</p>
+{% else %}
+{% set status_messages = {
+  "in_library": "In your Sonarr library",
+  "matched": "Found in Sonarr and available to add",
+  "no_match": "Sonarr has no matching series for this TVDB ID.",
+  "no_mapping": "TMDB has no TVDB ID for this series, so Blip cannot match it in Sonarr.",
+  "mapping_unavailable": "TMDB's TVDB mapping is temporarily unavailable. Try again later.",
+  "sonarr_unavailable": "Sonarr could not be reached or returned an error. Library status is unknown.",
+  "sonarr_unconfigured": "Connect Sonarr in Settings to check library status."
+} %}
+<div class="grid gap-6 sm:grid-cols-[10rem_1fr]">
+  {% if detail.series.poster_url %}
+  <img src="{{ detail.series.poster_url }}" alt="Poster for {{ detail.series.title }}" class="w-40 rounded-lg" />
+  {% endif %}
+  <div class="{% if not detail.series.poster_url %}sm:col-span-full{% endif %}">
+    <h1 class="text-2xl font-semibold">{{ detail.series.title }}{% if detail.series.year %} <span class="text-slate-400">({{ detail.series.year }})</span>{% endif %}</h1>
+    <p class="mt-3 text-slate-300">{{ detail.overview or "No synopsis available." }}</p>
+    {% if detail.trailer_url %}
+    <a href="{{ detail.trailer_url }}" target="_blank" rel="noopener noreferrer"
+       class="mt-3 inline-flex w-fit items-center gap-1 rounded bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-sm font-semibold text-white">
+      ▶ Trailer
+    </a>
+    {% endif %}
+
+    <h2 class="mt-6 text-lg font-semibold">Library status</h2>
+    <p class="mt-1 text-slate-300">{{ status_messages[detail.library_status] }}</p>
+    {% if detail.sonarr_monitored is sameas false %}
+    <p class="mt-1 text-sm text-slate-400">Series monitoring is paused in Sonarr.</p>
+    {% endif %}
+    {% set next_episode = detail.next_episode %}
+    {% if next_episode %}
+    {% set airs = next_episode.air_date_utc %}
+    <p class="mt-1 text-sm text-slate-300">
+      Next episode:
+      {% if next_episode.episode_number is not none %}{{ "S%02dE%02d" | format(next_episode.season_number, next_episode.episode_number) }}{% else %}Season {{ next_episode.season_number }}{% endif %}
+      on <time datetime="{{ airs.isoformat() }}" data-local-date>{{ airs.strftime("%a") }} {{ airs.day }} {{ airs.strftime("%b %Y") }}</time>
+    </p>
+    {% endif %}
+
+    {% set manage_url %}/series/{{ detail.series.id }}/manage{% if list_qs %}?{{ list_qs }}{% endif %}{% endset %}
+    {% if detail.monitor_new_items in ('all', 'none') %}
+    <form method="post" action="{{ manage_url }}" class="mt-3 flex flex-wrap items-center gap-3 text-sm">
+      <span>Future seasons {{ "monitored" if detail.monitor_new_items == "all" else "unmonitored" }}</span>
+      <button type="submit" name="action" value="{{ 'unmonitor-future' if detail.monitor_new_items == 'all' else 'monitor-future' }}"
+              class="rounded-md bg-slate-700 px-3 py-1.5 hover:bg-slate-600">{{ "Stop monitoring future seasons" if detail.monitor_new_items == "all" else "Monitor future seasons" }}</button>
+    </form>
+    {% endif %}
+
+    {% if detail.library_status == 'in_library' %}
+    <form method="post" action="{{ manage_url }}" class="mt-4 text-sm">
+      <label for="series-library-quality-profile" class="block font-medium text-slate-300">TV quality profile</label>
+      <div class="flex flex-wrap items-start gap-3">
+        <div class="w-full max-w-sm">{{ profile_select("series-library-quality-profile", detail.quality_profile_id) }}</div>
+        <button type="submit" name="action" value="quality-profile"{% if not profiles %} disabled{% endif %}
+                class="mt-1 rounded-md bg-slate-700 px-3 py-2 hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50">Save profile</button>
+      </div>
+    </form>
+    {% endif %}
+
+    {% if add_error %}
+    <p role="alert" class="mt-4 rounded-md border border-amber-700/50 bg-amber-900/20 px-4 py-3 text-amber-200">{{ add_error }}</p>
+    {% endif %}
+    {% if can_add %}
+    <form method="post" action="/series/{{ detail.series.id }}/add{% if list_qs %}?{{ list_qs }}{% endif %}">
+    <fieldset>
+    <legend class="mt-6 text-lg font-semibold">Seasons</legend>
+    {% else %}
+    <h2 class="mt-6 text-lg font-semibold">Seasons</h2>
+    {% endif %}
+    {% if detail.seasons %}
+    {% set in_library = detail.library_status == 'in_library' %}
+    <ul class="mt-2 {{ 'max-w-3xl' if in_library else 'max-w-lg' }} divide-y divide-slate-700 rounded-lg bg-slate-800 px-4">
+      {% for season in detail.seasons %}
+      {% set season_title %}{{ season.name }}{% if season.year %} <span class="text-slate-400">({{ season.year }})</span>{% endif %}{% endset %}
+      {% if in_library %}
+      <li class="py-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4 sm:py-3">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-baseline gap-x-3">
+            <span>{{ season_title }}</span>
+            {% if season.episode_count is not none and season.sonarr_counts is none %}
+            <span class="text-sm text-slate-400">{{ season.episode_count }} {{ "episode" if season.episode_count == 1 else "episodes" }}</span>
+            {% endif %}
+          </div>
+          <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+            {% set counts = season.sonarr_counts %}
+            {% if season.monitored is not none %}
+            <span class="rounded-md border px-2 {{ 'border-emerald-500/50 bg-emerald-900/50 text-emerald-200' if season.monitored else 'border-slate-600 text-slate-300' }}">{{ "Season monitored" if season.monitored else "Season unmonitored" }}</span>
+            {% endif %}
+            {% if counts is not none and counts.total %}
+            {% set unit = "episode" if counts.total == 1 else "episodes" %}
+            <span class="text-slate-300">{% if counts.monitored is none %}Episode monitoring unavailable{% else %}{{ counts.monitored }}/{{ counts.total }} {{ unit }} monitored{% endif %}</span>
+            <span class="text-slate-400">{{ counts.on_disk }}/{{ counts.total }} {{ unit }} on disk</span>
+            {% if counts.unaired %}
+            <span class="text-slate-400">{% if counts.unaired == counts.total %}Not aired yet{% else %}{{ counts.unaired }} not aired yet{% endif %}</span>
+            {% endif %}
+            {% elif counts is not none %}
+            <span class="text-slate-400">No episodes listed in Sonarr</span>
+            {% elif season.monitored is not none %}
+            <span class="text-slate-400">Episode counts unavailable</span>
+            {% else %}
+            <span class="text-slate-400">Season status unavailable in Sonarr</span>
+            {% endif %}
+          </div>
+        </div>
+        {% if season.monitored is not none %}
+        <form method="post" action="{{ manage_url }}" class="mt-2 flex flex-wrap gap-2 text-sm sm:mt-0 sm:flex-nowrap sm:justify-end">
+          <input type="hidden" name="season_number" value="{{ season.number }}" />
+          {% set monitor_label = "Stop monitoring" if season.monitored else "Monitor" %}
+          <button type="submit" name="action" value="{{ 'unmonitor' if season.monitored else 'monitor' }}"
+                  aria-label="{{ monitor_label }} {{ season.name }}"
+                  class="min-w-[9rem] rounded-md bg-slate-700 px-3 py-1.5 hover:bg-slate-600">{{ monitor_label }}</button>
+          <button type="submit" name="action" value="search" aria-label="Search {{ season.name }} for missing episodes"
+                  {% if season.sonarr_counts is not none and not season.sonarr_counts.missing_aired %}disabled{% endif %}
+                  class="rounded-md bg-blue-600 px-3 py-1.5 hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-700/50 disabled:text-slate-500 disabled:hover:bg-slate-700/50">Search missing</button>
+        </form>
+        {% endif %}
+      </li>
+      {% else %}
+      <li class="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
+        {% if can_add %}
+        <label class="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" name="seasons" value="{{ season.number }}"{% if season.number in selected %} checked{% endif %} />
+          <span>{{ season_title }}</span>
+        </label>
+        {% else %}
+        <span>{{ season_title }}</span>
+        {% endif %}
+        {% if season.episode_count is not none %}
+        <span class="text-sm text-slate-400">{{ season.episode_count }} {{ "episode" if season.episode_count == 1 else "episodes" }}</span>
+        {% endif %}
+      </li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mt-1 text-slate-400">No seasons listed.</p>
+    {% endif %}
+    {% if can_add %}
+    <label class="mt-3 flex w-fit cursor-pointer items-center gap-2">
+      <input type="checkbox" name="future" value="true"{% if future %} checked{% endif %} /> Monitor future seasons
+    </label>
+    </fieldset>
+    <label for="series-quality-profile" class="mt-4 block text-sm font-medium text-slate-300">TV quality profile</label>
+    {{ profile_select("series-quality-profile", quality_profile_id) }}
+    <div class="mt-4 flex flex-wrap gap-2">
+      <button type="submit" name="action" value="add" class="rounded-md bg-slate-700 px-4 py-2 font-medium hover:bg-slate-600">Add</button>
+      <button type="submit" name="action" value="search" class="rounded-md bg-blue-600 px-4 py-2 font-medium hover:bg-blue-500">Add + Search</button>
+    </div>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

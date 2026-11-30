@@ -1,7 +1,8 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.schemas.movie import MovieDetail, _trailer_key
+from app.schemas.movie import MovieDetail
+from app.schemas.tmdb import _trailer_key, trailer_url
 from app.services.movie_service import MovieService
 from app.web.routes import get_movie_service
 
@@ -28,6 +29,12 @@ def test_trailer_ignores_non_youtube_and_missing() -> None:
     assert _trailer_key({"results": [{"site": "Vimeo", "type": "Trailer", "key": "v"}]}) is None
     assert _trailer_key(None) is None
     assert _trailer_key({}) is None
+
+
+def test_trailer_url_builds_youtube_link() -> None:
+    videos = {"results": [{"site": "YouTube", "type": "Trailer", "key": "k1"}]}
+    assert trailer_url(videos) == "https://www.youtube.com/watch?v=k1"
+    assert trailer_url({}) is None
 
 
 # --- detail mapping -----------------------------------------------------------

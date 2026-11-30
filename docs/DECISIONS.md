@@ -23,6 +23,17 @@ Index (grep to the ADR you need; don't read the whole file):
 - ADR-019 — Cross-tool agent instructions: single source via symlink
 - ADR-020 — Scheduled Radarr backlog search: in-app asyncio loop, random-phase runs
 - ADR-021 — Radarr missing-movies search: client-side filter with MoviesSearch
+- ADR-022 — Sonarr settings in an independent singleton table
+- ADR-023 — Shared Import Issues count uses the grouped queue results (updated by ADR-031)
+- ADR-024 — TMDB cache keys include the media type
+- ADR-025 — Sonarr series identity uses the exact TVDB ID
+- ADR-026 — Sonarr add applies explicit season flags
+- ADR-027 — Sonarr season edits merge into the freshly fetched series
+- ADR-028 — Release previews verify queue identity against grab history and library targets
+- ADR-029 — Replacement attempts persist before sending Radarr mutations
+- ADR-030 — Sonarr replacement confirmations bind the reviewed pack scope
+- ADR-031 — Render the Import Issues badge from a server snapshot
+- ADR-032 — One header for phones and desktop; installable without a service worker
 
 ## ADR-001: Backend-first architecture
 
@@ -211,6 +222,8 @@ Decisions:
 
 ## ADR-017 Responsive top navigation
 
+*Superseded by ADR-032: the mobile drawer was removed.*
+
 - Breakpoint at `md` (768px). Desktop is two-row header; mobile is hamburger + overlay drawer.
 - Alpine state shared via `<body>` scope so desktop and mobile navs stay synced without duplication.
 - Mobile form controls use `-mobile` ID suffix with their own HTMX `hx-get`/`hx-include` — no ID collision, no double requests (hidden DOM elements can't fire change events).
@@ -267,3 +280,93 @@ Decisions:
   are skipped.
 - **Empty list → no command:** if no movies match, we don't send a
   ``MoviesSearch`` command at all.
+
+## ADR-022: Independent Sonarr settings
+
+Store optional Sonarr configuration in a typed singleton `sonarr_settings`
+table. `init_db()` creates the table on existing SQLite installs without a
+schema change to `app_settings`. Connection fields follow ADR-011's database
+precedence, environment fallback, and blank-key behavior. Save the connection
+and TV defaults together in one transaction, independently of movie settings.
+
+## ADR-023: Shared Import Issues count
+
+The Import Issues page (`/downloads`) and `/downloads/count` use the same
+provider results for completed downloads with import warnings or errors. Seed
+the navigation from the Import Issues page's results on entry. On other pages a
+single browser poll feeds both layouts and refreshes every 60 seconds while
+the document is visible. Count a responding provider's issues during an outage
+and mark the count partial. An optional unconfigured provider does not reduce
+coverage. If no provider responds, mark the count unavailable.
+
+## ADR-024: TMDB cache keys include the media type
+
+Prefix TMDB cache keys with `tmdb:movie:` or `tmdb:tv:` because movie and TV
+IDs can overlap. Both use the existing SQLite cache and TTL policy. Legacy
+movie cache entries are bypassed and the new keys are populated on demand.
+
+## ADR-025: Sonarr series identity uses the exact TVDB ID
+
+Resolve the TVDB ID from TMDB external IDs. Check Sonarr's library by that ID,
+then try a `tvdb:<id>` lookup if the library has no exact match. Verify the ID
+on every candidate. Keep Sonarr status live and use cached TMDB details and
+external IDs so metadata stays available when Sonarr is offline.
+
+## ADR-026: Sonarr add applies explicit season flags
+
+Build the season flags from the fresh exact Sonarr lookup and submit them with
+`addOptions.monitor = "skip"` so Sonarr initializes episodes from those flags.
+Map the future-seasons checkbox to `monitorNewItems` and enable
+`searchForMissingEpisodes` only for Add + Search. Treat an exact library match
+as a completed add so repeating a request preserves existing monitoring.
+
+[Sonarr episode monitoring implementation](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Tv/EpisodeMonitoredService.cs)
+
+## ADR-027 — Sonarr season edits merge into the freshly fetched series
+
+Each form submits one monitoring preference. Serialize Blip edits and fetch the
+exact Sonarr series before applying that preference and sending Sonarr's series
+PUT with file moves disabled. Sonarr propagates changed season flags to their
+episodes. A manual season search uses `EpisodeSearch` with currently missing
+aired episode IDs from that season.
+
+[Sonarr series update implementation](https://github.com/Sonarr/Sonarr/blob/main/src/NzbDrone.Core/Tv/SeriesService.cs#L179-L206)
+
+## ADR-028 — Release previews verify queue identity against grab history and library targets
+
+Use a digest of queue identity and target IDs to detect changes since Import Issues
+was rendered. Re-read the complete queue and matching grab history on review.
+Resolve current library targets from the grab so a partial pack includes episodes
+that have left Activity. Mark conflicting or incomplete evidence ineligible.
+
+## ADR-029 — Replacement attempts persist before sending Radarr mutations
+
+Use the provider, configured instance URL, and download ID as a unique SQLite
+claim. Commit removal and search stages before sending the corresponding requests.
+Leave interrupted stages visible as unknown. Allow a search-only retry when
+Radarr explicitly rejects the command or the library file check fails before
+submission. A conditional update consumes each retry form once.
+
+## ADR-030 — Sonarr replacement confirmations bind the reviewed pack scope
+
+Include the verified series and episode identities in the confirmation digest.
+Sonarr grab history can change while the queue rows stay the same. Rebuild
+the digest on confirmation before claiming the download. Persist the episode
+IDs in the existing replacement record and recheck them after Sonarr
+acknowledges removal or when a search is retried.
+
+## ADR-031 — Render the Import Issues badge from a server snapshot
+
+A background task reads the configured queues at startup and about once a
+minute. Full pages render the latest count in HTML, and browser refreshes read
+the same snapshot from `/downloads/count`. During startup the badge shows
+`?` and checks again shortly. The Import Issues page still loads live queue
+details and uses those results for its initial badge.
+
+## ADR-032 One header for phones and desktop; installable without a service worker
+
+- The four page links fit on a 360px phone, so one header serves every size; Import Issues shortens to "Issues" and Settings becomes an icon below `md`.
+- The Movies toolbar (`list_tabs.html`) shows on phones and wraps like the Series toolbar. This removes the drawer and its duplicated `-mobile` controls, which loaded results behind the open menu. On phones the lists and genre share one sideways-swipe row (`.swipe-row`, `md:contents` on desktop) with search on a full-width row below.
+- TMDB attribution moves to a phone-only footer.
+- Home-screen install uses `static/manifest.json` plus `apple-*` meta tags and PNG icons rendered from `static/icon.svg`. No service worker: Blip needs live Radarr/Sonarr data, so there is nothing useful to cache offline.
+- Chrome on Android installs a standalone app only over HTTPS; over plain HTTP it adds a shortcut that opens in the browser.

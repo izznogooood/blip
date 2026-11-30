@@ -6,7 +6,7 @@
      - modal → swaps just this control area; the route OOB-updates the grid card
 
    Expects: movie, and (for the addable form) quality_profiles +
-   default_quality_profile_id. add_error renders an inline message. #}
+   selected_quality_profile_id. add_error renders an inline message. #}
 <div id="movie-actions-{{ context }}-{{ movie.id }}" class="mt-1 flex flex-col gap-2">
   {% if movie.in_radarr %}
   <p class="text-xs font-medium text-slate-400">
@@ -36,10 +36,15 @@
       class="rounded bg-slate-700 text-slate-100 text-xs px-2 py-1"
       aria-label="Quality profile"
     >
+      {% if retry_quality_profile_id and retry_quality_profile_id not in (quality_profiles | map(attribute="id") | list) %}
+      <option value="{{ retry_quality_profile_id }}" selected>Profile #{{ retry_quality_profile_id }}</option>
+      {% endif %}
       {% for profile in quality_profiles %}
-      <option value="{{ profile.id }}"{% if profile.id == default_quality_profile_id %} selected{% endif %}>{{ profile.name }}</option>
+      <option value="{{ profile.id }}"{% if profile.id == selected_quality_profile_id %} selected{% endif %}>{{ profile.name }}</option>
       {% endfor %}
     </select>
+    {% elif retry_quality_profile_id %}
+    <input type="hidden" name="quality_profile_id" value="{{ retry_quality_profile_id }}" />
     {% endif %}
 
     <div class="flex gap-2">
