@@ -26,12 +26,15 @@ SERIES_LISTS: list[tuple[str, str]] = [
     ("trending", "Trending"),
     ("on_the_air", "On The Air"),
     ("new", "New Series"),
-    ("popular", "Popular"),
+    ("top_rated", "Top Rated"),
 ]
 # New Series: shows that premiered (or will premiere) within this many days of today.
 _NEW_SERIES_WINDOW_DAYS = 30
 # Minimum votes for a show to appear in a genre sorted by score.
 _GENRE_MIN_VOTES = 200
+# Minimum votes for the all-genre Top Rated tab. Higher than a genre's, so shows with
+# few but enthusiastic votes (often niche or anime titles) don't crowd the chart.
+_TOP_RATED_MIN_VOTES = 1000
 
 LIBRARY_PAGE_SIZE = 20
 LIBRARY_SORTS = ("alpha", "next")  # The first one is the default.
@@ -83,10 +86,12 @@ class SeriesService:
         }
         return self._list("tmdb:tv:list:new", page, lambda: self._client.discover_series(page, params))
 
-    def popular(self, page: int = 1) -> SeriesPage:
-        """All-time popular: the most-voted shows. The key differs from the old /tv/popular entries."""
-        params = {"sort_by": "vote_count.desc"}
-        return self._list("tmdb:tv:list:popular_all_time", page, lambda: self._client.discover_series(page, params))
+    def top_rated(self, page: int = 1) -> SeriesPage:
+        """All-time top rated: the highest-scored shows with enough votes, like Movies' Top Rated."""
+        params = {"sort_by": "vote_average.desc", "vote_count.gte": _TOP_RATED_MIN_VOTES}
+        return self._list(
+            f"tmdb:tv:list:top_rated{_TOP_RATED_MIN_VOTES}", page, lambda: self._client.discover_series(page, params)
+        )
 
     def list_page(self, list_id: str, page: int = 1) -> SeriesPage:
         """One page of a list from :data:`SERIES_LISTS`."""
@@ -94,7 +99,7 @@ class SeriesService:
             "trending": self.trending,
             "on_the_air": self.on_the_air,
             "new": self.new_series,
-            "popular": self.popular,
+            "top_rated": self.top_rated,
         }[list_id]
         return fetch(page)
 

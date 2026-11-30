@@ -912,7 +912,7 @@ def test_sonarr_category_sorting(browse: Callable, sort: str, expected: list[str
     assert f'href="/series/{expected[0]}?{suffix}"' in response.text
     assert f"https://image.tmdb.org/t/p/w500/{expected[0]}.jpg" in response.text
     assert 'aria-pressed="true"' in _button(response.text, "sonarr")
-    assert 'aria-pressed="false"' in _button(response.text, "popular")
+    assert 'aria-pressed="false"' in _button(response.text, "top_rated")
     selected = "next" if sort == "next" else "alpha"
     assert f'<option value="{selected}" selected>' in response.text
     assert "x-cloak>" not in response.text
@@ -1096,11 +1096,12 @@ def test_sonarr_category_paging(browse: Callable, sort: str) -> None:
         ({"category": "sonarr", "sort": "next", "query": "x"}, "/series?category=sonarr&sort=next&query=x"),
         ({"category": "bogus", "sort": "next", "query": "x"}, "/series?query=x"),
         ({"category": "trending"}, "/series"),
+        ({"category": "popular"}, "/series"),
         ({"category": "on_the_air"}, "/series?category=on_the_air"),
         ({"category": "new", "sort": "next"}, "/series?category=new"),
-        ({"category": "popular", "query": "x"}, "/series?query=x"),
+        ({"category": "top_rated", "query": "x"}, "/series?query=x"),
         ({"genre_id": "18"}, "/series?genre_id=18"),
-        ({"genre_id": "18", "category": "popular"}, "/series?genre_id=18"),
+        ({"genre_id": "18", "category": "top_rated"}, "/series?genre_id=18"),
         ({"genre_id": "18", "query": "x"}, "/series?query=x"),
         ({"genre_id": "18", "category": "sonarr"}, "/series?category=sonarr"),
         ({"genre_id": ""}, "/series"),
@@ -1132,7 +1133,7 @@ def test_unknown_category_falls_back_to_trending(browse: Callable) -> None:
 
     search = client.get("/series?query=x")
     assert 'href="/series/42?query=x"' in search.text
-    for name in ("trending", "popular", "sonarr"):
+    for name in ("trending", "top_rated", "sonarr"):
         assert 'aria-pressed="false"' in _button(search.text, name)
     assert "x-cloak>" in search.text
     assert 'placeholder="Search series…"' in search.text
@@ -1152,7 +1153,7 @@ def test_sonarr_category_search_filters_library(browse: Callable, sort: str, exp
     suffix = "category=sonarr&amp;sort=next&amp;query=OFFICE" if sort else "category=sonarr&amp;query=OFFICE"
     assert f'href="/series/{expected[0]}?{suffix}"' in response.text
     assert 'aria-pressed="true"' in _button(response.text, "sonarr")
-    assert 'aria-pressed="false"' in _button(response.text, "popular")
+    assert 'aria-pressed="false"' in _button(response.text, "top_rated")
     assert 'placeholder="Search in Sonarr…"' in response.text
     assert "x-cloak>" not in response.text
 
@@ -1240,7 +1241,7 @@ _TAB_REQUESTS = {
     "new": ("/3/discover/tv", {
         "first_air_date.gte": _offset(-30), "first_air_date.lte": _offset(30), "sort_by": "popularity.desc",
     }),
-    "popular": ("/3/discover/tv", {"sort_by": "vote_count.desc"}),
+    "top_rated": ("/3/discover/tv", {"sort_by": "vote_average.desc", "vote_count.gte": "1000"}),
 }
 
 
@@ -1298,7 +1299,7 @@ def test_genre_series_are_all_time_top_rated(browse: Callable) -> None:
         return httpx.Response(200, json={"page": page, "total_pages": 2, "results": [{"id": 50 + page, "name": "G"}]})
 
     client = browse(tmdb)
-    full = client.get("/series?genre_id=18&category=popular")
+    full = client.get("/series?genre_id=18&category=top_rated")
     assert full.status_code == 200
     assert "Drama — top rated series" in full.text
     assert '<option value="18" selected>Drama</option>' in full.text
@@ -1338,7 +1339,7 @@ def test_genre_list_failure_hides_dropdown(browse: Callable) -> None:
         ({}, "Trending series are temporarily unavailable."),
         ({"category": "on_the_air"}, "Shows on the air are temporarily unavailable."),
         ({"category": "new"}, "New series are temporarily unavailable."),
-        ({"category": "popular"}, "Popular series are temporarily unavailable."),
+        ({"category": "top_rated"}, "Top rated series are temporarily unavailable."),
         ({"genre_id": "18"}, "Series in this genre are temporarily unavailable."),
     ],
 )

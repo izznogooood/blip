@@ -56,7 +56,7 @@ _LIST_ERRORS = {
     "trending": "Trending series are temporarily unavailable.",
     "on_the_air": "Shows on the air are temporarily unavailable.",
     "new": "New series are temporarily unavailable.",
-    "popular": "Popular series are temporarily unavailable.",
+    "top_rated": "Top rated series are temporarily unavailable.",
 }
 
 
