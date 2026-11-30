@@ -4,7 +4,7 @@ Blip is a self-hosted dashboard for Radarr and Sonarr. Discover movies and TV sh
 
 ![Blip Movies view with poster cards, Radarr status, and Add + Search controls](docs/app_picture.png)
 
-[Quick Start](#quick-start-with-docker) · [Features](#features) · [Configuration](#configuration)
+[Quick Start](#quick-start-with-docker) · [Updating](#updating) · [Features](#features) · [Configuration](#configuration)
 
 ## Quick Start with Docker
 
@@ -66,6 +66,26 @@ docker compose up -d --build
 
 Open <http://localhost:8080/>. The included Compose file keeps settings and the SQLite cache in a named volume. To change the host port, set `BLIP_PORT` in `.env`.
 
+The published image is built for `amd64` only. On ARM devices such as a Raspberry Pi, build from source.
+
+### Updating
+
+Settings live in the named volume, so they survive recreating the container. Blip creates any new database tables on startup, so upgrading from v1 needs no manual steps.
+
+```bash
+# docker run: pull, remove the container, then rerun your original docker run command
+docker pull izno/blip:latest
+docker rm -f blip
+
+# Compose with a published image
+docker compose -p blip-latest pull && docker compose -p blip-latest up -d
+
+# Built from source
+git pull && docker compose up -d --build
+```
+
+`GET /health` returns `200` when Blip is running, for uptime monitors or a Docker healthcheck.
+
 ## Features
 
 ### Movies
@@ -95,6 +115,8 @@ Blip works on phones with the same menus as on desktop. To use it like an app, o
 ## Configuration
 
 Blip needs **TMDB plus at least one of Radarr or Sonarr**. Radarr-only and Sonarr-only setups are fully supported. With TMDB alone you can browse, and Blip shows a notice until Radarr or Sonarr is connected.
+
+> **Keep Blip private.** Blip has no login. It holds your TMDB, Radarr, and Sonarr API keys and can remove and blocklist downloads. Run it on your LAN or VPN, or behind a reverse proxy that requires authentication. Do not expose it directly to the internet.
 
 Set up connections in **Settings** after startup, or provide environment variables. Values saved in Settings take precedence.
 
