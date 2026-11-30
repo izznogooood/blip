@@ -23,13 +23,13 @@
     <input type="hidden" name="category" value="sonarr">
     <button id="series-sonarr-button" type="submit"
             aria-pressed="{{ 'true' if category == 'sonarr' else 'false' }}"
-            :aria-pressed="seriesQuery.trim() === '' && seriesCategory === 'sonarr' ? 'true' : 'false'"
+            :aria-pressed="seriesCategory === 'sonarr' ? 'true' : 'false'"
             class="{{ category_class }}">
       In Sonarr
     </button>
   </form>
-  <form action="/series" method="get" hx-get="/series" hx-trigger="change"
-        x-show="seriesQuery.trim() === '' && seriesCategory === 'sonarr'"{% if category != 'sonarr' %} x-cloak{% endif %}>
+  <form action="/series" method="get" hx-get="/series" hx-trigger="change" hx-include="#series-search"
+        x-show="seriesCategory === 'sonarr'"{% if category != 'sonarr' %} x-cloak{% endif %}>
     <input type="hidden" name="category" value="sonarr">
     <label for="series-sort" class="sr-only">Sort</label>
     <select id="series-sort" name="sort" autocomplete="off"
@@ -43,12 +43,14 @@
         hx-include="#series-sort"
         hx-trigger="submit, input[event.target.value.trim().length !== 1] delay:400ms"
         class="ml-auto min-w-0 flex-1 sm:flex-none">
-    {# Ignored while searching; clearing the search returns to the selected category. #}
+    {# In Sonarr, searching filters the library; otherwise it searches all series on TMDB. #}
     <input type="hidden" name="category" value="{{ category }}" :value="seriesCategory">
-    <label for="series-search" class="sr-only">Search series by title</label>
+    <label for="series-search" class="sr-only"
+           x-text="seriesCategory === 'sonarr' ? 'Search Sonarr series by title' : 'Search series by title'">{{ 'Search Sonarr series by title' if category == 'sonarr' else 'Search series by title' }}</label>
     <input id="series-search" type="search" name="query" value="{{ query }}" maxlength="200"
            x-model="seriesQuery"
-           placeholder="Search series…"
+           placeholder="{{ 'Search in Sonarr…' if category == 'sonarr' else 'Search series…' }}"
+           :placeholder="seriesCategory === 'sonarr' ? 'Search in Sonarr…' : 'Search series…'"
            class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 focus:border-slate-500 focus:outline-none sm:w-auto" />
   </form>
 </div>

@@ -49,14 +49,17 @@ def get_series_service(session: Session = Depends(get_session)) -> SeriesService
 
 
 def _list_params(query: str, category: str, sort: str) -> dict[str, str]:
-    """URL parameters identifying a series list. Defaults and unknown values are left out."""
-    if query:
-        return {"query": query}
+    """URL parameters identifying a series list. Defaults and unknown values are left out.
+
+    A search within In Sonarr filters the library; any other search covers all of TMDB.
+    """
     if category != "sonarr":
-        return {}
+        return {"query": query} if query else {}
     params = {"category": category}
     if sort in LIBRARY_SORTS[1:]:
         params["sort"] = sort
+    if query:
+        params["query"] = query
     return params
 
 
@@ -98,7 +101,7 @@ def browse_series(
         error = "TMDB API key is not configured."
     elif category == "sonarr":
         try:
-            page_data = service.library(page, sort)
+            page_data = service.library(page, sort, query)
         except SonarrNotConfigured:
             notice = "sonarr_unconfigured"
         except (httpx.HTTPError, JSONDecodeError, UnicodeDecodeError, ValidationError) as exc:

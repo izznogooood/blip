@@ -1018,7 +1018,8 @@ def test_sonarr_category_paging(browse: Callable, sort: str) -> None:
         ({"category": "sonarr", "sort": "next", "query": ""}, "/series?category=sonarr&sort=next"),
         ({"category": "", "sort": "next", "query": ""}, "/series"),
         ({"category": "bogus", "sort": "next"}, "/series"),
-        ({"category": "sonarr", "sort": "next", "query": "x"}, "/series?query=x"),
+        ({"category": "sonarr", "sort": "next", "query": "x"}, "/series?category=sonarr&sort=next&query=x"),
+        ({"category": "bogus", "sort": "next", "query": "x"}, "/series?query=x"),
     ],
 )
 def test_series_list_url_state(browse: Callable, params: dict, replace_url: str) -> None:
@@ -1031,7 +1032,7 @@ def test_series_list_url_state(browse: Callable, params: dict, replace_url: str)
     assert response.headers["HX-Replace-Url"] == replace_url
 
 
-def test_unknown_category_and_search_override_sonarr_category(browse: Callable) -> None:
+def test_unknown_category_falls_back_to_popular(browse: Callable) -> None:
     def tmdb(request: httpx.Request) -> httpx.Response:
         assert request.url.path in {"/3/tv/popular", "/3/search/tv"}
         return httpx.Response(200, json={"results": [{"id": 42, "name": "From TMDB"}], "total_pages": 1})
@@ -1043,11 +1044,35 @@ def test_unknown_category_and_search_override_sonarr_category(browse: Callable) 
     assert 'aria-pressed="false"' in _button(popular.text, "sonarr")
     assert "x-cloak>" in popular.text
 
-    search = client.get("/series?query=x&category=sonarr&sort=next")
+    search = client.get("/series?query=x")
     assert 'href="/series/42?query=x"' in search.text
     for name in ("popular", "sonarr"):
         assert 'aria-pressed="false"' in _button(search.text, name)
     assert "x-cloak>" in search.text
+    assert 'placeholder="Search series…"' in search.text
+
+
+@pytest.mark.parametrize(("sort", "expected"), [("", ["1002", "1001"]), ("next", ["1001", "1002"])])
+def test_sonarr_category_search_filters_library(browse: Callable, sort: str, expected: list[str]) -> None:
+    shows = [
+        _library_show(1, "The Office", nextAiring="2030-01-01T20:00:00Z"),
+        _library_show(2, "Office Space", sortTitle="aaa"),
+        _library_show(3, "Severance"),
+    ]
+    client = browse(_library_tmdb, _library_sonarr(shows))
+    response = client.get("/series", params={"category": "sonarr", "sort": sort, "query": " OFFICE "})
+    assert response.status_code == 200
+    assert _card_ids(response.text) == expected
+    suffix = "category=sonarr&amp;sort=next&amp;query=OFFICE" if sort else "category=sonarr&amp;query=OFFICE"
+    assert f'href="/series/{expected[0]}?{suffix}"' in response.text
+    assert 'aria-pressed="true"' in _button(response.text, "sonarr")
+    assert 'aria-pressed="false"' in _button(response.text, "popular")
+    assert 'placeholder="Search in Sonarr…"' in response.text
+    assert "x-cloak>" not in response.text
+
+    none = client.get("/series?category=sonarr&query=zzz")
+    assert "No shows in your Sonarr library match “zzz”." in none.text
+    assert "There are no shows" not in none.text
 
 
 @pytest.mark.parametrize(
@@ -1056,7 +1081,8 @@ def test_unknown_category_and_search_override_sonarr_category(browse: Callable) 
         ("category=sonarr&sort=next", "/series?category=sonarr&amp;sort=next", "Back to Series"),
         ("category=sonarr&sort=bogus", "/series?category=sonarr", "Back to Series"),
         ("category=bogus", "/series", "Back to Series"),
-        ("query=x&category=sonarr", "/series?query=x", "Back to search"),
+        ("query=x&category=sonarr", "/series?category=sonarr&amp;query=x", "Back to search"),
+        ("query=x&category=bogus", "/series?query=x", "Back to search"),
     ],
 )
 def test_series_detail_keeps_list_state(browse: Callable, params: str, back_url: str, label: str) -> None:

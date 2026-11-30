@@ -37,7 +37,7 @@
   {% elif notice == "sonarr_unconfigured" %}
   <p role="status" class="py-8 text-slate-400">Connect Sonarr in <a href="/settings" class="underline">Settings</a> to see your shows.</p>
   {% elif not series %}
-  <p role="status" class="py-8 text-slate-400">{% if append or (category == "sonarr" and page > 1) %}No more series on this page.{% elif query %}No series found for “{{ query }}”.{% elif category == "sonarr" %}There are no shows in your Sonarr library yet.{% else %}No series to show.{% endif %}</p>
+  <p role="status" class="py-8 text-slate-400">{% if append or (category == "sonarr" and page > 1) %}No more series on this page.{% elif query and category == "sonarr" %}No shows in your Sonarr library match “{{ query }}”.{% elif query %}No series found for “{{ query }}”.{% elif category == "sonarr" %}There are no shows in your Sonarr library yet.{% else %}No series to show.{% endif %}</p>
   {% endif %}
   {% if next_page %}
   {% set next_url = '/series?page=' ~ next_page ~ ('&' ~ list_qs if list_qs else '') %}

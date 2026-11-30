@@ -69,7 +69,7 @@ class SeriesService:
         )
         return SeriesPage.from_tmdb(payload, page=page)
 
-    def library(self, page: int = 1, sort: str = LIBRARY_SORTS[0]) -> SeriesPage:
+    def library(self, page: int = 1, sort: str = LIBRARY_SORTS[0], query: str = "") -> SeriesPage:
         if self._sonarr is None:
             raise SonarrNotConfigured
 
@@ -80,7 +80,10 @@ class SeriesService:
             airs = show.next_airing
             return airs is None, airs or datetime.max.replace(tzinfo=UTC), alpha_key(show)
 
-        shows = sorted(self._sonarr.all_series(), key=next_airing_key if sort == "next" else alpha_key)
+        shows = self._sonarr.all_series()
+        if needle := query.casefold():
+            shows = [show for show in shows if needle in (show.title or "").casefold()]
+        shows = sorted(shows, key=next_airing_key if sort == "next" else alpha_key)
         start = (page - 1) * LIBRARY_PAGE_SIZE
         return SeriesPage(
             series=[self._library_card(show) for show in shows[start:start + LIBRARY_PAGE_SIZE]],
