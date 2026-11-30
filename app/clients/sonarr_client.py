@@ -28,6 +28,14 @@ class LibrarySeason(Season):
     monitored: bool | None = None
 
 
+class SeriesImage(BaseModel):
+    # Keep unmodelled fields so updating a series sends them back to Sonarr.
+    model_config = ConfigDict(extra="allow")
+
+    cover_type: str = Field(alias="coverType")
+    remote_url: str | None = Field(None, alias="remoteUrl")
+
+
 class LibrarySeries(SeriesIdentity):
     model_config = ConfigDict(extra="allow")
 
@@ -36,6 +44,11 @@ class LibrarySeries(SeriesIdentity):
     monitored: bool | None = None
     monitor_new_items: str | None = Field(None, alias="monitorNewItems")
     seasons: list[LibrarySeason] = Field(default_factory=list)
+    tmdb_id: int | None = Field(None, alias="tmdbId")
+    sort_title: str | None = Field(None, alias="sortTitle")
+    year: int | None = None
+    next_airing: AwareDatetime | None = Field(None, alias="nextAiring")
+    images: list[SeriesImage] = Field(default_factory=list)
 
 
 class Episode(BaseModel):
@@ -90,6 +103,9 @@ class SonarrClient:
 
     def quality_profiles(self) -> list[QualityProfile]:
         return TypeAdapter(list[QualityProfile]).validate_python(self._get("qualityprofile"))
+
+    def all_series(self) -> list[LibrarySeries]:
+        return TypeAdapter(list[LibrarySeries]).validate_python(self._get("series"))
 
     def library_series(self, tvdb_id: int) -> list[LibrarySeries]:
         payload = self._get("series", params={"tvdbId": tvdb_id})

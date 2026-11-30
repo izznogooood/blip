@@ -2,6 +2,7 @@ import logging
 from collections import defaultdict
 from datetime import UTC, datetime
 from json import JSONDecodeError
+from math import ceil
 from threading import Lock
 
 import httpx
@@ -17,6 +18,15 @@ from app.services.cache_service import DETAILS_CACHE_TTL, LIST_CACHE_TTL, CacheS
 
 logger = logging.getLogger(__name__)
 _series_edit_lock = Lock()
+
+LIBRARY_PAGE_SIZE = 20
+LIBRARY_SORTS = ("alpha", "next")  # The first one is the default.
+# A failed TMDB lookup for one library card falls back to Sonarr's data.
+_CARD_ERRORS = (httpx.HTTPError, JSONDecodeError, UnicodeDecodeError, ValidationError, KeyError)
+
+
+class SonarrNotConfigured(Exception):
+    pass
 
 
 class SeriesAddError(Exception):
@@ -58,6 +68,59 @@ class SeriesService:
             LIST_CACHE_TTL,
         )
         return SeriesPage.from_tmdb(payload, page=page)
+
+    def library(self, page: int = 1, sort: str = LIBRARY_SORTS[0]) -> SeriesPage:
+        if self._sonarr is None:
+            raise SonarrNotConfigured
+
+        def alpha_key(show: LibrarySeries) -> str:
+            return (show.sort_title or show.title or "").casefold()
+
+        def next_airing_key(show: LibrarySeries) -> tuple[bool, datetime, str]:
+            airs = show.next_airing
+            return airs is None, airs or datetime.max.replace(tzinfo=UTC), alpha_key(show)
+
+        shows = sorted(self._sonarr.all_series(), key=next_airing_key if sort == "next" else alpha_key)
+        start = (page - 1) * LIBRARY_PAGE_SIZE
+        return SeriesPage(
+            series=[self._library_card(show) for show in shows[start:start + LIBRARY_PAGE_SIZE]],
+            page=page,
+            total_pages=ceil(len(shows) / LIBRARY_PAGE_SIZE),
+        )
+
+    def _library_card(self, show: LibrarySeries) -> Series:
+        tmdb_id = show.tmdb_id if show.tmdb_id and show.tmdb_id > 0 else None
+        if tmdb_id is None:
+            tmdb_id = self._tmdb_id_for_tvdb(show.tvdb_id)
+        if tmdb_id is None:
+            return Series.from_sonarr(show, None)
+        try:
+            payload = self._cache.get_or_fetch(
+                f"tmdb:tv:detail:{tmdb_id}",
+                lambda: self._client.series_details(tmdb_id),
+                DETAILS_CACHE_TTL,
+            )
+            return Series.from_tmdb(payload)
+        except _CARD_ERRORS as exc:
+            logger.warning(
+                "Series card details failed (%s, series_id=%s, tvdb_id=%s)",
+                type(exc).__name__, tmdb_id, show.tvdb_id,
+            )
+            return Series.from_sonarr(show, tmdb_id)
+
+    def _tmdb_id_for_tvdb(self, tvdb_id: int) -> int | None:
+        try:
+            payload = self._cache.get_or_fetch(
+                f"tmdb:tv:find-tvdb:{tvdb_id}",
+                lambda: self._client.find_by_tvdb(tvdb_id),
+                DETAILS_CACHE_TTL,
+            )
+            results = payload.get("tv_results") or []
+            tmdb_id = results[0]["id"] if results else None
+        except _CARD_ERRORS as exc:
+            logger.warning("Series TVDB lookup failed (%s, tvdb_id=%s)", type(exc).__name__, tvdb_id)
+            return None
+        return tmdb_id if type(tmdb_id) is int and tmdb_id > 0 else None
 
     def details(self, series_id: int) -> SeriesDetail:
         payload = self._cache.get_or_fetch(

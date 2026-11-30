@@ -1,7 +1,7 @@
 import logging
 from json import JSONDecodeError
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, Form, Path, Query, Request
@@ -13,7 +13,9 @@ from app.clients.sonarr_client import SonarrClient, SonarrSearchOutcomeUnknown
 from app.clients.tmdb_client import TMDBClient
 from app.core.database import get_session
 from app.services.cache_service import CacheService
-from app.services.series_service import SeriesAddError, SeriesManagementError, SeriesService
+from app.services.series_service import (
+    LIBRARY_SORTS, SeriesAddError, SeriesManagementError, SeriesService, SonarrNotConfigured,
+)
 from app.services.settings_service import SettingsService
 from app.web.routes import templates
 
@@ -46,14 +48,44 @@ def get_series_service(session: Session = Depends(get_session)) -> SeriesService
     )
 
 
+def _list_params(query: str, category: str, sort: str) -> dict[str, str]:
+    """URL parameters identifying a series list. Defaults and unknown values are left out."""
+    if query:
+        return {"query": query}
+    if category != "sonarr":
+        return {}
+    params = {"category": category}
+    if sort in LIBRARY_SORTS[1:]:
+        params["sort"] = sort
+    return params
+
+
+def _list_qs(params: dict[str, str]) -> str:
+    return urlencode(params, quote_via=quote)
+
+
+def _detail_list_params(
+    query: str = Query("", max_length=200),
+    category: str = Query("", max_length=20),
+    sort: str = Query("", max_length=20),
+) -> dict[str, str]:
+    """The list a detail page was opened from, so it can link back to it."""
+    return _list_params(query.strip(), category, sort)
+
+
 @router.get("/series", response_class=HTMLResponse)
 def browse_series(
     request: Request,
     page: int = Query(1, ge=1),
     query: str = Query("", max_length=200),
+    category: str = Query("", max_length=20),
+    sort: str = Query("", max_length=20),
     service: SeriesService | None = Depends(get_series_service),
 ) -> HTMLResponse:
     query = query.strip()
+    list_params = _list_params(query, category, sort)
+    category = list_params.get("category", "")
+    sort = list_params.get("sort", LIBRARY_SORTS[0])
     partial = (
         request.headers.get("HX-Request") == "true"
         and request.headers.get("HX-History-Restore-Request") != "true"
@@ -61,8 +93,17 @@ def browse_series(
     append = partial and page > 1
     page_data = None
     error = None
+    notice = None
     if service is None:
         error = "TMDB API key is not configured."
+    elif category == "sonarr":
+        try:
+            page_data = service.library(page, sort)
+        except SonarrNotConfigured:
+            notice = "sonarr_unconfigured"
+        except (httpx.HTTPError, JSONDecodeError, UnicodeDecodeError, ValidationError) as exc:
+            logger.warning("Series sonarr category request failed (%s, page=%s)", type(exc).__name__, page)
+            error = "Could not load shows from Sonarr. Try again later."
     else:
         try:
             page_data = service.search(query, page) if query else service.popular(page)
@@ -88,7 +129,7 @@ def browse_series(
         template = "partials/series_results.html"
     elif partial:
         template = "partials/series_grid.html"
-        headers["HX-Replace-Url"] = f"/series?{urlencode({'query': query})}" if query else "/series"
+        headers["HX-Replace-Url"] = f"/series?{urlencode(list_params)}" if list_params else "/series"
 
     return templates.TemplateResponse(
         request,
@@ -97,9 +138,14 @@ def browse_series(
             "app_name": "Blip",
             "series": page_data.series if page_data else [],
             "error": error,
+            "notice": notice,
             "append": append,
+            "page": page,
             "next_page": next_page,
             "query": query,
+            "category": category,
+            "sort": sort,
+            "list_qs": _list_qs(list_params),
         },
         headers=headers,
     )
@@ -109,18 +155,18 @@ def browse_series(
 def series_detail(
     request: Request,
     series_id: int = Path(gt=0),
-    query: str = Query("", max_length=200),
+    list_params: dict[str, str] = Depends(_detail_list_params),
     result: str = Query(""),
     service: SeriesService | None = Depends(get_series_service),
 ) -> HTMLResponse:
-    return _render_detail(request, series_id, query, service, management_notice=_MANAGEMENT_MESSAGES.get(result))
+    return _render_detail(request, series_id, list_params, service, management_notice=_MANAGEMENT_MESSAGES.get(result))
 
 
 @router.post("/series/{series_id}/add", response_class=HTMLResponse, response_model=None)
 def add_series(
     request: Request,
     series_id: int = Path(gt=0),
-    query: str = Query("", max_length=200),
+    list_params: dict[str, str] = Depends(_detail_list_params),
     seasons: list[int] = Form(default_factory=list),
     future: bool = Form(False),
     action: Literal["add", "search"] = Form("add"),
@@ -145,10 +191,10 @@ def add_series(
             add_error = "Could not add this series. Check your Sonarr settings or try again."
             status_code = 502
         else:
-            return _detail_redirect(series_id, query)
+            return _detail_redirect(series_id, list_params)
 
     return _render_detail(
-        request, series_id, query, service,
+        request, series_id, list_params, service,
         selected=selected, future=future, quality_profile_id=quality_profile_id,
         add_error=add_error, status_code=status_code,
     )
@@ -158,13 +204,13 @@ def add_series(
 def manage_series(
     request: Request,
     series_id: int = Path(gt=0),
-    query: str = Query("", max_length=200),
+    list_params: dict[str, str] = Depends(_detail_list_params),
     action: Literal["monitor", "unmonitor", "monitor-future", "unmonitor-future", "search"] = Form(),
     season_number: int | None = Form(None, ge=0),
     service: SeriesService | None = Depends(get_series_service),
 ) -> HTMLResponse | RedirectResponse:
     if service is None:
-        return _render_detail(request, series_id, query, service)
+        return _render_detail(request, series_id, list_params, service)
     status_code = 400
     try:
         if action in {"monitor-future", "unmonitor-future"}:
@@ -190,17 +236,17 @@ def manage_series(
         )
         status_code = 502
     else:
-        return _detail_redirect(series_id, query, result=result)
+        return _detail_redirect(series_id, list_params, result=result)
 
     return _render_detail(
-        request, series_id, query, service, management_error=management_error, status_code=status_code,
+        request, series_id, list_params, service, management_error=management_error, status_code=status_code,
     )
 
 
-def _detail_redirect(series_id: int, query: str, *, result: ManagementResult | None = None) -> RedirectResponse:
-    params = {}
-    if query.strip():
-        params["query"] = query.strip()
+def _detail_redirect(
+    series_id: int, list_params: dict[str, str], *, result: ManagementResult | None = None,
+) -> RedirectResponse:
+    params = dict(list_params)
     if result:
         params["result"] = result
     suffix = f"?{urlencode(params)}" if params else ""
@@ -210,7 +256,7 @@ def _detail_redirect(series_id: int, query: str, *, result: ManagementResult | N
 def _render_detail(
     request: Request,
     series_id: int,
-    query: str,
+    list_params: dict[str, str],
     service: SeriesService | None,
     *,
     selected: set[int] | None = None,
@@ -261,7 +307,8 @@ def _render_detail(
             "app_name": "Blip",
             "detail": detail,
             "error": error,
-            "query": query.strip(),
+            "query": list_params.get("query", ""),
+            "list_qs": _list_qs(list_params),
             "selected": selected or set(),
             "future": future,
             "add_error": add_error,

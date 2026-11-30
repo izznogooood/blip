@@ -57,6 +57,9 @@ class TMDBClient:
     def series_external_ids(self, series_id: int) -> dict:
         return self._get(f"/tv/{series_id}/external_ids", {})
 
+    def find_by_tvdb(self, tvdb_id: int) -> dict:
+        return self._get(f"/find/{tvdb_id}", {"external_source": "tvdb_id"})
+
     def movie_details(self, movie_id: int) -> dict:
         """Return the TMDB details payload for ``movie_id``.
 

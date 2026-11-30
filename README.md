@@ -74,7 +74,7 @@ Browse TMDB lists such as **In Theaters**, **New at Home**, and **Top Rated**. F
 
 ### Series
 
-Browse popular shows or search by title. With Sonarr connected, pick which seasons to monitor when adding a show, choose a quality profile, and opt in to monitoring future seasons. For shows already in Sonarr, check how many episodes are monitored or on disk, change monitoring by season, and use **Search missing** for missing aired episodes. Blip also shows when the next episode airs, if Sonarr knows the date.
+Browse popular shows or search by title. With Sonarr connected, the **In Sonarr** category lists every show in your library, sorted alphabetically or by next air date. You can also pick which seasons to monitor when adding a show, choose a quality profile, and opt in to monitoring future seasons. For shows already in Sonarr, check how many episodes are monitored or on disk, change monitoring by season, and use **Search missing** for missing aired episodes. Blip also shows when the next episode airs, if Sonarr knows the date.
 
 ![Series details with per-season monitoring, episode counts, and Search missing buttons](docs/series-seasons.png)
 

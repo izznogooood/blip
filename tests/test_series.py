@@ -778,3 +778,336 @@ def test_season_search_only_sends_missing_aired_episode_ids(
         assert posts == []
         assert "There are no missing aired episodes in this season." in response.text
     _assert_season_monitoring(response.text, "Season 4", 4, False)
+
+
+def _library_show(tvdb_id: int, title: str, **fields: object) -> dict:
+    return {"id": tvdb_id, "tvdbId": tvdb_id, "tmdbId": tvdb_id + 1000, "title": title,
+            "sortTitle": title.lower(), **fields}
+
+
+def _library_sonarr(shows: list[dict]) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v3/series"
+        assert not request.url.params
+        return httpx.Response(200, json=shows)
+
+    return handler
+
+
+def _library_tmdb(request: httpx.Request) -> httpx.Response:
+    tmdb_id = int(request.url.path.removeprefix("/3/tv/"))
+    return httpx.Response(200, json={"id": tmdb_id, "name": f"TMDB {tmdb_id}", "poster_path": f"/{tmdb_id}.jpg"})
+
+
+def _card_ids(html: str) -> list[str]:
+    return re.findall(r'id="series-card-([^"]+)"', html)
+
+
+def _results_area(html: str) -> str:
+    """The series results, without the page chrome (the nav has its own amber badge)."""
+    return html.split('<div id="series-discovery">', 1)[1].split('<div id="series-loading"', 1)[0]
+
+
+def _button(html: str, name: str) -> str:
+    return re.search(rf'<button id="series-{name}-button".*?>', html, re.DOTALL).group()
+
+
+_SORT_SHOWS = [
+    _library_show(1, "charlie", sortTitle="Charlie", nextAiring="2030-03-01T20:00:00Z"),
+    _library_show(2, "The Alpha", sortTitle="alpha"),
+    _library_show(3, "Bravo", sortTitle="BRAVO", nextAiring="2030-01-01T20:00:00Z"),
+    _library_show(4, "Delta"),
+]
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        ("", ["1002", "1003", "1001", "1004"]),
+        ("bogus", ["1002", "1003", "1001", "1004"]),
+        ("next", ["1003", "1001", "1002", "1004"]),
+    ],
+)
+def test_sonarr_category_sorting(browse: Callable, sort: str, expected: list[str]) -> None:
+    client = browse(_library_tmdb, _library_sonarr(_SORT_SHOWS))
+    response = client.get("/series", params={"category": "sonarr", "sort": sort})
+    assert response.status_code == 200
+    assert _card_ids(response.text) == expected
+    suffix = "category=sonarr&amp;sort=next" if sort == "next" else "category=sonarr"
+    assert f'href="/series/{expected[0]}?{suffix}"' in response.text
+    assert f"https://image.tmdb.org/t/p/w500/{expected[0]}.jpg" in response.text
+    assert 'aria-pressed="true"' in _button(response.text, "sonarr")
+    assert 'aria-pressed="false"' in _button(response.text, "popular")
+    selected = "next" if sort == "next" else "alpha"
+    assert f'<option value="{selected}" selected>' in response.text
+    assert "x-cloak>" not in response.text
+    assert "No TMDB match" not in response.text
+
+
+@pytest.mark.parametrize("tmdb_id", [0, None])
+def test_sonarr_category_resolves_missing_tmdb_id_once(browse: Callable, tmdb_id: int | None) -> None:
+    finds = []
+
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/3/find/200":
+            assert request.url.params["external_source"] == "tvdb_id"
+            finds.append(request.url.path)
+            return httpx.Response(200, json={"tv_results": [{"id": 43}]})
+        return _library_tmdb(request)
+
+    client = browse(tmdb, _library_sonarr([_library_show(200, "Found", tmdbId=tmdb_id)]))
+    for _ in range(2):
+        response = client.get("/series?category=sonarr")
+        assert 'href="/series/43?category=sonarr"' in response.text
+    assert finds == ["/3/find/200"]
+
+
+@pytest.mark.parametrize(
+    "find_response",
+    [
+        httpx.Response(200, json={"tv_results": []}),
+        httpx.Response(500),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, json={"tv_results": [{}]}),
+    ],
+)
+def test_sonarr_category_unmatched_show_is_not_linked(
+    browse: Callable, caplog: pytest.LogCaptureFixture, find_response: httpx.Response,
+) -> None:
+    images = [
+        {"coverType": "fanart", "remoteUrl": "https://artworks.test/fanart.jpg"},
+        {"coverType": "poster", "url": "/MediaCover/1/poster.jpg",
+         "remoteUrl": "https://artworks.test/poster.jpg"},
+    ]
+    shows = [
+        _library_show(200, "Unmatched", tmdbId=0, year=2019, images=images),
+        _library_show(201, "Bare", tmdbId=0, year=0, images=[{"coverType": "poster", "url": "/MediaCover/2/p.jpg"}]),
+    ]
+    client = browse(lambda request: find_response, _library_sonarr(shows))
+    response = client.get("/series?category=sonarr")
+    assert response.status_code == 200
+    assert _card_ids(response.text) == ["sonarr-1-1", "sonarr-1-2"]
+    assert response.text.count("No TMDB match") == 2
+    assert 'href="/series/' not in response.text
+    assert "Unmatched" in response.text and "2019" in response.text
+    assert 'src="https://artworks.test/poster.jpg"' in response.text
+    assert "No poster" in response.text
+    assert "fanart.jpg" not in response.text and "MediaCover" not in response.text
+    for key in (_FAKE_KEY, _SONARR_KEY):
+        assert key not in response.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(500),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, content=b'{"name": "\x81"}'),
+        httpx.Response(200, json={"name": "No ID"}),
+        httpx.Response(200, json={"id": "not a number"}),
+    ],
+)
+def test_sonarr_category_tmdb_failure_only_affects_one_card(
+    browse: Callable, caplog: pytest.LogCaptureFixture, failure: httpx.Response,
+) -> None:
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        return failure if request.url.path == "/3/tv/1001" else _library_tmdb(request)
+
+    shows = [_library_show(1, "Broken"), _library_show(2, "Works")]
+    client = browse(tmdb, _library_sonarr(shows))
+    response = client.get("/series?category=sonarr")
+    assert response.status_code == 200
+    assert 'href="/series/1001?category=sonarr"' in response.text
+    assert "Broken</h2>" in response.text
+    assert "TMDB 1002" in response.text
+    assert "No TMDB match" not in response.text
+    assert "Could not load shows" not in response.text
+    for key in (_FAKE_KEY, _SONARR_KEY):
+        assert key not in response.text + caplog.text
+
+
+def test_sonarr_category_without_sonarr(browse: Callable) -> None:
+    client = browse(lambda request: pytest.fail("TMDB should not be called"))
+    response = client.get("/series?category=sonarr")
+    assert response.status_code == 200
+    assert 'Connect Sonarr in <a href="/settings" class="underline">Settings</a> to see your shows.' in response.text
+    assert "amber" not in _results_area(response.text)
+    assert "There are no shows" not in response.text
+    assert 'id="series-sonarr-button"' in response.text
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(500),
+        httpx.Response(401),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, content=b'["\x81"]'),
+        httpx.Response(200, json={"unexpected": "shape"}),
+        None,
+    ],
+)
+def test_sonarr_category_unreachable_and_retry(
+    browse: Callable, caplog: pytest.LogCaptureFixture, failure: httpx.Response | None,
+) -> None:
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if failure is None:
+            raise httpx.ConnectError(f"Unavailable {_SONARR_KEY}", request=request)
+        return failure
+
+    client = browse(lambda request: pytest.fail("TMDB should not be called"), sonarr)
+    first = client.get("/series?category=sonarr")
+    appended = client.get("/series?page=2&category=sonarr&sort=next", headers=_HX)
+    for response in (first, appended):
+        assert response.status_code == 200
+        assert "Could not load shows from Sonarr. Try again later." in response.text
+        assert "border-amber-700/50" in response.text
+        assert "There are no shows" not in response.text
+    assert "Retry" not in first.text
+    assert "Retry" in appended.text
+    assert 'hx-get="/series?page=2&amp;category=sonarr&amp;sort=next"' in appended.text
+    assert "<html" not in appended.text
+    assert _SONARR_KEY not in first.text + appended.text + caplog.text
+
+
+def test_sonarr_category_empty_library(browse: Callable) -> None:
+    client = browse(_library_tmdb, _library_sonarr([]))
+    response = client.get("/series?category=sonarr")
+    assert "There are no shows in your Sonarr library yet." in response.text
+    assert "amber" not in _results_area(response.text)
+    assert "Load More" not in response.text
+
+
+@pytest.mark.parametrize("sort", ["", "next"])
+def test_sonarr_category_paging(browse: Callable, sort: str) -> None:
+    tmdb_calls = []
+
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        tmdb_calls.append(request.url.path)
+        return _library_tmdb(request)
+
+    shows = [_library_show(number, f"Show {number:02}") for number in range(1, 26)]
+    client = browse(tmdb, _library_sonarr(shows))
+    suffix = "category=sonarr&amp;sort=next" if sort else "category=sonarr"
+    first = client.get("/series", params={"category": "sonarr", "sort": sort})
+    assert _card_ids(first.text) == [str(number) for number in range(1001, 1021)]
+    assert len(tmdb_calls) == 20
+    assert f'hx-get="/series?page=2&amp;{suffix}"' in first.text
+    assert "Load More" in first.text
+
+    second = client.get("/series", params={"category": "sonarr", "sort": sort, "page": 2}, headers=_HX)
+    assert _card_ids(second.text) == [str(number) for number in range(1021, 1026)]
+    assert len(tmdb_calls) == 25
+    assert "Load More" not in second.text
+    assert "<html" not in second.text
+    assert "HX-Replace-Url" not in second.headers
+
+    # A page past the end must not claim the whole library is empty.
+    past_end = client.get("/series?category=sonarr&page=3")
+    assert "No more series on this page." in past_end.text
+    assert "There are no shows" not in past_end.text
+
+
+@pytest.mark.parametrize(
+    ("params", "replace_url"),
+    [
+        ({"category": "sonarr"}, "/series?category=sonarr"),
+        ({"category": "sonarr", "sort": "alpha"}, "/series?category=sonarr"),
+        ({"category": "sonarr", "sort": "next"}, "/series?category=sonarr&sort=next"),
+        ({"category": "sonarr", "sort": "bogus"}, "/series?category=sonarr"),
+        ({"category": "sonarr", "sort": "next", "query": ""}, "/series?category=sonarr&sort=next"),
+        ({"category": "", "sort": "next", "query": ""}, "/series"),
+        ({"category": "bogus", "sort": "next"}, "/series"),
+        ({"category": "sonarr", "sort": "next", "query": "x"}, "/series?query=x"),
+    ],
+)
+def test_series_list_url_state(browse: Callable, params: dict, replace_url: str) -> None:
+    client = browse(
+        lambda request: httpx.Response(200, json={"results": [], "total_pages": 0}),
+        _library_sonarr([]),
+    )
+    response = client.get("/series", params=params, headers=_HX)
+    assert response.status_code == 200
+    assert response.headers["HX-Replace-Url"] == replace_url
+
+
+def test_unknown_category_and_search_override_sonarr_category(browse: Callable) -> None:
+    def tmdb(request: httpx.Request) -> httpx.Response:
+        assert request.url.path in {"/3/tv/popular", "/3/search/tv"}
+        return httpx.Response(200, json={"results": [{"id": 42, "name": "From TMDB"}], "total_pages": 1})
+
+    client = browse(tmdb, lambda request: pytest.fail("Sonarr should not be called"))
+    popular = client.get("/series?category=bogus")
+    assert 'href="/series/42"' in popular.text
+    assert 'aria-pressed="true"' in _button(popular.text, "popular")
+    assert 'aria-pressed="false"' in _button(popular.text, "sonarr")
+    assert "x-cloak>" in popular.text
+
+    search = client.get("/series?query=x&category=sonarr&sort=next")
+    assert 'href="/series/42?query=x"' in search.text
+    for name in ("popular", "sonarr"):
+        assert 'aria-pressed="false"' in _button(search.text, name)
+    assert "x-cloak>" in search.text
+
+
+@pytest.mark.parametrize(
+    ("params", "back_url", "label"),
+    [
+        ("category=sonarr&sort=next", "/series?category=sonarr&amp;sort=next", "Back to Series"),
+        ("category=sonarr&sort=bogus", "/series?category=sonarr", "Back to Series"),
+        ("category=bogus", "/series", "Back to Series"),
+        ("query=x&category=sonarr", "/series?query=x", "Back to search"),
+    ],
+)
+def test_series_detail_keeps_list_state(browse: Callable, params: str, back_url: str, label: str) -> None:
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/series/lookup":
+            return httpx.Response(200, json=[{"title": "A Series", "tvdbId": 200}])
+        if request.url.path == "/api/v3/qualityprofile":
+            return httpx.Response(200, json=_SONARR_PROFILES)
+        return httpx.Response(200, json=[])
+
+    client = browse(_season_tmdb, sonarr)
+    response = client.get(f"/series/43?{params}")
+    assert f'<a href="{back_url}"' in response.text
+    assert f"← {label}" in response.text
+    action = back_url.replace("/series", "/series/43/add", 1)
+    assert f'action="{action}"' in response.text
+
+
+@pytest.mark.parametrize("path", ["add", "manage"])
+def test_series_form_redirects_keep_list_state(browse: Callable, path: str) -> None:
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        show = {"id": 9, "tvdbId": 200, "monitorNewItems": "none", "seasons": []}
+        if request.url.path == "/api/v3/series":
+            return httpx.Response(200, json=[show])
+        assert request.url.path == "/api/v3/series/9"
+        return httpx.Response(200, json=show)
+
+    client = browse(_season_tmdb, sonarr)
+    form = {"action": "add"} if path == "add" else {"action": "unmonitor-future"}
+    response = client.post(
+        f"/series/43/{path}?category=sonarr&sort=next", data=form, follow_redirects=False,
+    )
+    assert response.status_code == 303
+    result = "&result=saved" if path == "manage" else ""
+    assert response.headers["location"] == f"/series/43?category=sonarr&sort=next{result}"
+
+
+def test_saving_monitoring_keeps_sonarr_series_fields(browse: Callable) -> None:
+    show = {
+        "id": 9, "tvdbId": 200, "tmdbId": 43, "title": "A Series", "sortTitle": "series", "year": 2020,
+        "nextAiring": "2030-01-01T20:00:00Z", "monitorNewItems": "none", "seasons": [],
+        "images": [{"coverType": "poster", "url": "/MediaCover/9/poster.jpg", "remoteUrl": "https://a.test/p.jpg"}],
+    }
+    saved = []
+
+    def sonarr(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            saved.append(loads(request.content))
+            return httpx.Response(202)
+        return httpx.Response(200, json=[show] if request.url.path == "/api/v3/series" else show)
+
+    client = browse(_season_tmdb, sonarr)
+    client.post("/series/43/manage", data={"action": "monitor-future"}, follow_redirects=False)
+    assert saved == [{**show, "monitorNewItems": "all"}]

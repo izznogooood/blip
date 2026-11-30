@@ -2,11 +2,12 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel
 
+from app.clients.sonarr_client import LibrarySeries
 from app.schemas.tmdb import normalize_rating, parse_year, poster_url
 
 
 class Series(BaseModel):
-    id: int
+    id: int | None = None  # None means no TMDB match, so there's no page to link to.
     title: str
     year: int | None = None
     rating: float | None = None
@@ -20,6 +21,16 @@ class Series(BaseModel):
             year=parse_year(data.get("first_air_date")),
             rating=normalize_rating(data.get("vote_average")),
             poster_url=poster_url(data.get("poster_path")),
+        )
+
+    @classmethod
+    def from_sonarr(cls, show: LibrarySeries, tmdb_id: int | None) -> "Series":
+        # Only use remote artwork: Sonarr's local /MediaCover URLs need the API key.
+        return cls(
+            id=tmdb_id,
+            title=show.title or "Untitled",
+            year=show.year or None,
+            poster_url=next((image.remote_url for image in show.images if image.cover_type == "poster"), None),
         )
 
 
