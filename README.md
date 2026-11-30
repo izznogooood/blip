@@ -90,13 +90,15 @@ Open **Review release** to see the import reason and what replacing the release 
 
 ## Configuration
 
+Blip needs **TMDB plus at least one of Radarr or Sonarr**. Radarr-only and Sonarr-only setups are fully supported. With TMDB alone you can browse, and Blip shows a notice until Radarr or Sonarr is connected.
+
 Set up connections in **Settings** after startup, or provide environment variables. Values saved in Settings take precedence.
 
 | What you want to do | Connection needed |
 | --- | --- |
 | Browse and search Movies or Series | TMDB |
 | View movie library status, add movies, or run backlog searches | Radarr |
-| View series library status, add shows, or manage seasons | Sonarr (optional) |
+| View series library status, add shows, or manage seasons | Sonarr |
 | Review or replace a release in Import Issues | Radarr for movies, Sonarr for series |
 
 Get a TMDB API key from your account's **Settings → API** on [The Movie Database](https://www.themoviedb.org/). In Radarr and Sonarr, find the API key under **Settings → General**. Enter each service URL as it is reachable from the Blip container. A LAN address works when the services run separately. A Compose service name works when they share a Docker network.

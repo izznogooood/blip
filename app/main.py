@@ -3,7 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.core import database
@@ -15,6 +15,7 @@ from app.services.settings_service import SettingsService
 from app.web.downloads_routes import router as downloads_router
 from app.web.routes import router
 from app.web.series_routes import router as series_router
+from app.web.settings_routes import load_setup_status
 from app.web.settings_routes import router as settings_router
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -56,10 +57,8 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Blip", lifespan=lifespan)
     app.state.download_issue_count = None
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-    app.include_router(router)
-    app.include_router(settings_router)
-    app.include_router(downloads_router)
-    app.include_router(series_router)
+    for r in (router, settings_router, downloads_router, series_router):
+        app.include_router(r, dependencies=[Depends(load_setup_status)])
     return app
 
 

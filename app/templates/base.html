@@ -224,6 +224,12 @@
   </div>
 
   <main class="mx-auto max-w-6xl px-4 py-8">
+    {% if request.state.arr_missing %}
+    <div role="status" data-setup-notice class="mb-6 rounded-md border border-amber-700 bg-amber-900/30 px-4 py-3 text-sm text-amber-100">
+      Connect Radarr or Sonarr in <a href="/settings" class="font-semibold underline hover:text-white">Settings</a>
+      to add movies or shows, manage seasons, or review imports. Without one, Blip can only browse.
+    </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 

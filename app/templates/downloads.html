@@ -16,6 +16,8 @@
 {% block content %}
 <div class="mx-auto max-w-3xl">
   <h1 class="mb-6 text-xl font-semibold">Import Issues</h1>
+  {# The base.html banner already covers the neither-configured case. #}
+  {% if not request.state.arr_missing %}
   <section aria-labelledby="radarr-issues" class="space-y-3">
     <h2 id="radarr-issues" class="text-base font-medium text-slate-200">Radarr import issues</h2>
     {% if downloads.state == 'unconfigured' %}
@@ -101,5 +103,6 @@
     </ul>
     {% endif %}
   </section>
+  {% endif %}
 </div>
 {% endblock %}

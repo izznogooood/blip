@@ -33,6 +33,12 @@ def get_settings_service(
     return SettingsService(session)
 
 
+def load_setup_status(request: Request, service: SettingsService = Depends(get_settings_service)) -> None:
+    """Flag when neither Radarr nor Sonarr is configured, for the base.html banner."""
+    sonarr = service.resolve_sonarr()
+    request.state.arr_missing = not (service.resolve().radarr_configured or (sonarr.base_url and sonarr.api_key))
+
+
 def get_schedule_service(
     session: Session = Depends(get_session),
 ) -> SearchScheduleService:

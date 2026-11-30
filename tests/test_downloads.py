@@ -177,8 +177,9 @@ def test_downloads_distinguishes_unconfigured_radarr(downloads_client):
     with downloads_client(handler, configured=False) as client:
         response = client.get("/downloads")
     assert response.status_code == 200
-    assert "Radarr is not configured." in response.text
-    assert "Sonarr is not configured." in response.text
+    # With neither service configured, the site-wide setup banner replaces the per-section messages (#25).
+    assert "data-setup-notice" in response.text
+    assert "Radarr is not configured." not in response.text
 
 
 def test_sonarr_season_pack_groups_episodes_and_reasons_across_pages(downloads_client):
