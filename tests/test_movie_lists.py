@@ -189,6 +189,14 @@ def test_genre_movies_sorts_by_date_by_default() -> None:
     client = _RecordingClient()
     MovieService(client).genre_movies(28, page=1)
     assert client.calls[0][1]["sort_by"] == "primary_release_date.desc"
+    assert "vote_count.gte" not in client.calls[0][1]
+
+
+def test_genre_movies_rating_sort_requires_minimum_votes() -> None:
+    """Score sort ignores movies with only a few votes."""
+    client = _RecordingClient()
+    MovieService(client).genre_movies(28, page=1, sort_by_rating=True)
+    assert client.calls[0][1]["vote_count.gte"] == 50
 
 
 def test_genre_movies_sorts_by_rating_when_requested() -> None:

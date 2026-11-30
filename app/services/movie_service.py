@@ -32,6 +32,9 @@ _HOME_RELEASE_TYPES = "4|5"
 _NEW_AT_HOME_WINDOW_DAYS = 90
 # How far back to look when browsing movies by genre.
 _GENRE_WINDOW_DAYS = 180
+# Minimum votes for a movie to appear when a genre is sorted by score, so a
+# handful of perfect votes can't outrank well-known films.
+_GENRE_MIN_VOTES = 50
 # How far ahead to look for announced home releases.
 _UPCOMING_AT_HOME_WINDOW_DAYS = 180
 
@@ -96,7 +99,7 @@ class MovieService:
         self, genre_id: int, page: int = 1, *, sort_by_rating: bool = False, force_refresh: bool = False
     ) -> MoviePage:
         """Fetch one page of movies for ``genre_id`` released in the last 180 days."""
-        cache_key = f"tmdb:movie:genre:{genre_id}:{page}:{'rating' if sort_by_rating else 'date'}"
+        cache_key = f"tmdb:movie:genre:{genre_id}:{page}:{f'rating{_GENRE_MIN_VOTES}' if sort_by_rating else 'date'}"
         payload = self._cached(
             cache_key,
             lambda: self._client.discover(
@@ -184,12 +187,15 @@ class MovieService:
     def _genre_params(genre_id: int, *, sort_by_rating: bool = False) -> dict:
         today = date.today()
         start = today - timedelta(days=_GENRE_WINDOW_DAYS)
-        return {
+        params = {
             "with_genres": str(genre_id),
             "release_date.gte": start.isoformat(),
             "release_date.lte": today.isoformat(),
             "sort_by": "vote_average.desc" if sort_by_rating else "primary_release_date.desc",
         }
+        if sort_by_rating:
+            params["vote_count.gte"] = _GENRE_MIN_VOTES
+        return params
 
     @staticmethod
     def _upcoming_at_home_params() -> dict:
