@@ -219,6 +219,15 @@ def save_sonarr_settings(
     return RedirectResponse("/settings?sonarr_saved=true#sonarr", status_code=303)
 
 
+@router.post("/settings/radarr/test", response_class=HTMLResponse)
+def test_radarr_connection(
+    radarr_base_url: str = Form(""),
+    radarr_api_key: str = Form(""),
+    service: SettingsService = Depends(get_settings_service),
+) -> HTMLResponse:
+    return HTMLResponse(service.test_radarr_connection(radarr_base_url, radarr_api_key))
+
+
 @router.post("/settings/sonarr/test", response_class=HTMLResponse)
 def test_sonarr_connection(
     sonarr_base_url: str = Form(""),

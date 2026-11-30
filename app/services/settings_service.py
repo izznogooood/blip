@@ -1,7 +1,10 @@
+from collections.abc import Callable
+
 import httpx
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
+from app.clients.radarr_client import RadarrClient
 from app.clients.sonarr_client import SonarrClient
 from app.core.config import Settings
 from app.core.config import settings as env_settings
@@ -83,10 +86,10 @@ class SettingsService:
     def resolve_sonarr(self) -> ResolvedSonarrSettings:
         row = self.get_sonarr_row()
         base_url = (row.base_url if row else None) or self._env.sonarr_base_url
-        if base_url and _sonarr_url_error(base_url):
+        if base_url and _url_error(base_url):
             base_url = None
         api_key = row.api_key if row else None
-        if not api_key and _sonarr_origin(base_url) == _sonarr_origin(self._env.sonarr_base_url):
+        if not api_key and _origin(base_url) == _origin(self._env.sonarr_base_url):
             api_key = self._env.sonarr_api_key
         return ResolvedSonarrSettings(
             base_url=base_url,
@@ -109,7 +112,7 @@ class SettingsService:
     ) -> None:
         base_url = base_url.strip()
         destination = base_url or self._env.sonarr_base_url
-        if destination and (error := _sonarr_url_error(destination)):
+        if destination and (error := _url_error(destination)):
             raise InvalidSonarrURL(error)
         values: dict[str, str | int | None] = {"base_url": base_url or None}
         key = api_key.strip()
@@ -120,7 +123,7 @@ class SettingsService:
             row = self.get_sonarr_row()
             stored_url = row.base_url if row else None
             configured_url = stored_url or self._env.sonarr_base_url
-            if _sonarr_origin(destination) != _sonarr_origin(configured_url):
+            if _origin(destination) != _origin(configured_url):
                 raise SonarrAPIKeyRequired()
             # A concurrent save must not move a newly stored key to this URL.
             same_configured_url = SonarrSettings.base_url.is_(stored_url)
@@ -151,14 +154,14 @@ class SettingsService:
         base_url = base_url.strip() or resolved.base_url
         api_key = api_key.strip()
         if not api_key:
-            if _sonarr_origin(base_url) != _sonarr_origin(resolved.base_url):
+            if _origin(base_url) != _origin(resolved.base_url):
                 return {**context, "error": str(SonarrAPIKeyRequired())}
             api_key = resolved.api_key
         if not base_url or not api_key:
             return {**context, "error": "Enter a Sonarr URL and API key, then load the options."}
 
         try:
-            if error := _sonarr_url_error(base_url):
+            if error := _url_error(base_url):
                 return {**context, "error": error}
             client = SonarrClient(base_url, api_key)
             return {
@@ -174,46 +177,71 @@ class SettingsService:
 
     def test_sonarr_connection(self, base_url: str, api_key: str) -> str:
         resolved = self.resolve_sonarr()
-        base_url = base_url.strip() or resolved.base_url
-        api_key = api_key.strip()
-        if not api_key:
-            if _sonarr_origin(base_url) != _sonarr_origin(resolved.base_url):
-                return str(SonarrAPIKeyRequired())
-            api_key = resolved.api_key
-        if not base_url or not api_key:
-            return "Enter a Sonarr URL and API key to test the connection."
+        return _test_connection(
+            "Sonarr", SonarrClient, base_url, api_key, resolved.base_url, resolved.api_key
+        )
 
-        try:
-            if error := _sonarr_url_error(base_url):
-                return error
-            status = SonarrClient(base_url, api_key).system_status()
-        except httpx.TimeoutException:
-            return "The Sonarr connection timed out."
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in (401, 403):
-                return "Sonarr rejected the API key."
-            return "Sonarr returned an HTTP error. Check the base URL."
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
-            return "Could not connect to Sonarr. Check the base URL and API key."
-
-        if not isinstance(status, dict) or status.get("appName") != "Sonarr":
-            return "The server did not return a Sonarr status response."
-        return "Connected to Sonarr."
+    def test_radarr_connection(self, base_url: str, api_key: str) -> str:
+        resolved = self.resolve()
+        return _test_connection(
+            "Radarr", RadarrClient, base_url, api_key,
+            resolved.radarr_base_url, resolved.radarr_api_key,
+        )
 
 
-def _sonarr_url_error(base_url: str) -> str | None:
+def _test_connection(
+    app: str,
+    client_factory: Callable[[str, str], RadarrClient | SonarrClient],
+    base_url: str,
+    api_key: str,
+    saved_url: str | None,
+    saved_key: str | None,
+) -> str:
+    """Call the app's system/status endpoint and describe the outcome.
+
+    Blank fields fall back to the saved values, but the saved key is only
+    reused for the saved scheme/host/port so it can't be sent elsewhere.
+    """
+    base_url = base_url.strip() or (saved_url or "")
+    api_key = api_key.strip()
+    if not api_key:
+        if _origin(base_url) != _origin(saved_url):
+            return f"Enter a {app} API key when changing the scheme, host, or port."
+        api_key = saved_key or ""
+    if not base_url or not api_key:
+        return f"Enter a {app} URL and API key to test the connection."
+
+    try:
+        if error := _url_error(base_url, app):
+            return error
+        status = client_factory(base_url, api_key).system_status()
+    except httpx.TimeoutException:
+        return f"The {app} connection timed out."
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            return f"{app} rejected the API key."
+        return f"{app} returned an HTTP error. Check the base URL."
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return f"Could not connect to {app}. Check the base URL and API key."
+
+    if not isinstance(status, dict) or status.get("appName") != app:
+        return f"The server did not return a {app} status response."
+    return f"Connected to {app}."
+
+
+def _url_error(base_url: str, app: str = "Sonarr") -> str | None:
     try:
         url = httpx.URL(base_url)
     except (httpx.InvalidURL, ValueError):
-        return "Enter a valid HTTP or HTTPS base URL for Sonarr."
+        return f"Enter a valid HTTP or HTTPS base URL for {app}."
     if url.scheme not in ("http", "https") or not url.host:
-        return "Enter an HTTP or HTTPS base URL for Sonarr."
+        return f"Enter an HTTP or HTTPS base URL for {app}."
     if url.userinfo or url.query or url.fragment:
-        return "Enter the Sonarr base URL without credentials, query parameters, or a fragment."
+        return f"Enter the {app} base URL without credentials, query parameters, or a fragment."
     return None
 
 
-def _sonarr_origin(base_url: str | None) -> tuple[str, str, int] | None:
+def _origin(base_url: str | None) -> tuple[str, str, int] | None:
     if not base_url:
         return None
     try:

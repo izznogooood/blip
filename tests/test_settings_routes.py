@@ -206,7 +206,7 @@ def test_sonarr_save_reopen_and_test_keeps_movie_settings(
     assert 'hx-post="/settings/sonarr/test"' in page.text
     assert 'hx-post="/settings/sonarr/options"' in page.text
     assert 'hx-params="sonarr_base_url,sonarr_api_key"' in page.text
-    assert page.text.count('type="submit"') == 2
+    assert page.text.count('type="submit"') == 3  # TMDB & Radarr, Sonarr, schedule
     assert 'name="sonarr_defaults_included" value="true"' in page.text
     assert 'value="http://sonarr.test/tv/"' in page.text
     assert 'name="sonarr_api_key"' in page.text
@@ -535,3 +535,85 @@ def test_sonarr_origin_change_requires_an_explicit_key(
         resolved = SettingsService(session).resolve_sonarr()
         assert resolved.base_url == destination
         assert resolved.api_key == "replacement-key"
+
+
+def _mock_radarr(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        "app.services.settings_service.RadarrClient",
+        lambda url, key: RadarrClient(url, key, transport=transport),
+    )
+
+
+def test_settings_page_groups_connections_before_backlog_search(client: TestClient) -> None:
+    page = client.get("/settings").text
+    order = [page.index(marker) for marker in (
+        'id="connections-heading"', 'name="tmdb_api_key"', 'hx-post="/settings/radarr/test"',
+        'hx-post="/settings/sonarr/test"', 'id="backlog-heading"',
+    )]
+    assert order == sorted(order)
+    assert re.search(r'name="radarr_search_schedule"\s+form="settings-form"', page)
+
+
+def test_schedule_saved_with_main_form(client: TestClient) -> None:
+    response = client.post(
+        "/settings",
+        data={"radarr_base_url": "http://radarr.test", "radarr_search_schedule": "weekly"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert re.search(r'value="weekly"\s+selected', client.get("/settings").text)
+
+
+def test_radarr_test_uses_saved_key_for_saved_url(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.post("/settings", data={
+        "radarr_base_url": "http://radarr.test", "radarr_api_key": "saved-secret",
+    })
+
+    def radarr_response(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v3/system/status"
+        assert request.headers["X-Api-Key"] == "saved-secret"
+        return httpx.Response(200, json={"appName": "Radarr"})
+
+    _mock_radarr(monkeypatch, radarr_response)
+    response = client.post("/settings/radarr/test", data={"radarr_api_key": ""})
+    assert response.text == "Connected to Radarr."
+    # A different host must not receive the saved key.
+    response = client.post(
+        "/settings/radarr/test", data={"radarr_base_url": "http://elsewhere.test"}
+    )
+    assert response.text == "Enter a Radarr API key when changing the scheme, host, or port."
+
+
+@pytest.mark.parametrize(
+    ("status_code", "message"),
+    [
+        (None, "The Radarr connection timed out."),
+        (401, "Radarr rejected the API key."),
+        (500, "Radarr returned an HTTP error. Check the base URL."),
+        (200, "The server did not return a Radarr status response."),
+    ],
+)
+def test_radarr_test_reports_upstream_failure_without_saving(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, status_code, message
+) -> None:
+    def radarr_response(request: httpx.Request) -> httpx.Response:
+        if status_code is None:
+            raise httpx.ReadTimeout("unsaved-secret", request=request)
+        return httpx.Response(status_code, json={"appName": "Sonarr", "detail": "unsaved-secret"})
+
+    _mock_radarr(monkeypatch, radarr_response)
+    response = client.post(
+        "/settings/radarr/test",
+        data={"radarr_base_url": "http://radarr.test", "radarr_api_key": "unsaved-secret"},
+    )
+    assert response.text == message
+    with client._factory() as session:
+        assert SettingsService(session).get_row() is None
+
+
+def test_radarr_test_without_credentials(client: TestClient) -> None:
+    response = client.post("/settings/radarr/test", data={})
+    assert response.text == "Enter a Radarr URL and API key to test the connection."
